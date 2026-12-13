@@ -1,0 +1,25 @@
+# Build output
+/target/
+
+# Reports written by --status and the research tools when run from the repository folder
+/*.txt
+/report*
+
+# Editors and OS clutter
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+
+# Local diagnostics, secrets and packaging
+.env
+.env.*
+*.log
+*.pfx
+*.key
+*.pem
+/dist/
+*.zip
+/node_modules/
+/docs/images/frostcore-*.png
