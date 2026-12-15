@@ -4,12 +4,19 @@ Open RimePilot normally. Choose **فارسی** in the header to switch languages
 
 ## The window
 
-- **Overview** shows Windows CPU, memory and battery data. Hover a chart to see a timestamp and click to pin it. Use **Analyze** to zoom. See the [interactive dashboard guide](native.md#smooth-interactions).
-- **System** lists capabilities for your laptop. Missing data appears as a dash. **Read sensors** requests a read-only helper on supported machines. End that session before choosing **Enable control**.
+- **Overview** shows Windows CPU, memory and battery data. Hover a chart to see a timestamp and click to pin it. Use **Analyze** to zoom. **Compare halves** splits the displayed time at its midpoint. The right half is newer. Each average uses valid samples only. Change compares the rounded averages in percentage points (pp) or °C. A missing half leaves the difference blank (—). See the [interactive dashboard guide](native.md#smooth-interactions).
+- **System** opens [Device compatibility](device-support.md#device-compatibility). Check **Status** for your model and driver, **Hardware** for individual features and **Controls** for verified settings. Missing readings appear as a dash. **Read sensors** requests a read-only helper on supported machines. End that session before choosing **Enable control**.
 - **Enable control** requires a verified PT515-51 and separate Windows approval. Close competing fan controllers first. Saved hardware settings can take effect immediately. See [Safe Recovery](safe-recovery.md).
 - **Cooling**, **Performance** and **Lighting** show options for the selected hardware. See [pages](native.md#native-pages), [game profiles and RGB Studio](gaming.md) and [settings](settings-file.md).
+- **Performance → Smart Profiles** previews [game, power and thermal rules](gaming.md#smart-profiles-20). Choose **Off** to edit, **Preview** to check decisions and **Auto-apply** to opt in during a verified control session. The **Auto** fan mode returns cooling to firmware independently.
 - **Ctrl+K** searches commands in English and Persian. **Ctrl+Shift+M** opens the [Quick panel](native.md#quick-panel-and-window-settings). **Esc** returns to the dashboard. **Ctrl+Shift+H** hides it to the tray.
 - Choose **Close to tray**, **Minimize to tray** or **Start at sign-in** in Settings. Right-click the tray icon and choose **Exit** to stop the session. On a PT515-51 you can also [enable the PredatorSense button](predatorsense-button.md).
+
+If Windows asks for permission to read Acer sensors, open **System → Read sensors** and review the Windows prompt. After three complete readings, the panel confirms the CPU and GPU temperatures and all three fan speeds. An incomplete reading resets the count. The check never applies profiles. Use **End sensor access** to return to regular monitoring. See the [repeatable sensor check](device-support.md#read-only-field-check).
+
+## Personalize the dashboard
+
+Open **Settings → Dashboard layout**. Everyday restores the standard card order. Battery puts the charge dial first. Gaming puts the GPU first, hides the battery widget and starts with thermal history. These layout presets only change what you see. In **Theme Studio**, swap the two accents or choose **Base colors** to restore the palette while keeping font and density. Preview changes before saving. Escape discards the draft.
 
 ## Modes in detail
 
@@ -69,6 +76,12 @@ Lower power and less heat:
 - **After interruption**, the next approved control connection may perform cleanup only. Check the readings before enabling control again. See [Safe Recovery](safe-recovery.md) for incomplete recovery and device errors.
 
 On the dashboard, open Cooling, choose Balanced or Eco and drag a point or use arrow keys. Use Save curve to apply. The curves can also be edited in the [settings file](settings-file.md#fan-curves).
+
+### Smart Battery Care
+
+The development dashboard shows a lightning bolt while Windows reports active charging. A plug means AC power is connected. A check means 100% on AC with no charging flag. On battery power the cell shows the remaining level and turns red at 15% or below. A dash means the level is unavailable. These indicators describe charge, separate from the health estimate.
+
+Click **Battery Care** on Overview or search for **battery** with **Ctrl + K**. Compare charge and health, inspect energy and power readings, or choose an optional tray reminder. See [battery history and hardware charge limits](battery-care.md) for availability and confirmation steps.
 
 ### Battery rule
 

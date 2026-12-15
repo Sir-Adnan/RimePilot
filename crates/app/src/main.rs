@@ -2,6 +2,7 @@
 //! Native Windows client. Only headless helper roles accept elevation.
 mod airflow;
 mod backdrop;
+mod battery;
 mod button;
 mod editors;
 mod finder;
@@ -10,6 +11,7 @@ mod hardware;
 mod page_tests;
 mod pages;
 mod plot;
+mod reminder;
 mod ribbon_gl;
 use rimepilot_hardware::{broker, wmi};
 use session::{commands, flag, Settings, PARKED};
@@ -27,6 +29,7 @@ use std::{cell::RefCell, rc::Rc};
 
 mod diagnostics;
 mod history;
+mod pacing;
 use rimepilot_monitoring as metrics;
 mod play;
 mod thermal;
@@ -96,6 +99,7 @@ impl Monitor {
         if reading != ui.get_data() {
             ui.set_data(reading);
         }
+        ui.invoke_battery_tick();
         if ui.get_page() == 0 && !ui.get_thermal() && !ui.get_covered() {
             self.refresh(ui, true);
         }
@@ -103,8 +107,20 @@ impl Monitor {
 }
 
 fn connect(ui: &Dashboard) {
+    // Both dashboard fans and the cooling map share one texture. Decode
+    // lazily so other windows and non-Smooth modes never allocate it.
+    let fan = std::cell::OnceCell::new();
+    ui.global::<Motion>().on_impeller(move || {
+        fan.get_or_init(|| {
+            let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/impeller.rgba"));
+            let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(bytes.as_slice(), 384, 384);
+            slint::Image::from_rgba8_premultiplied(pixels)
+        })
+        .clone()
+    });
     ui.global::<Finder>().on_search(finder::search);
-    ui.global::<Motion>().on_stroke(plot::stroke);
+    ui.global::<Motion>()
+        .on_stroke(|line, area, w, h, dpi, span, max, tone| plot::stroke((line, area), w, h, dpi, span, max, tone));
     ui.global::<Motion>().on_ribbon(airflow::ribbon);
     ui.global::<Motion>().on_duty_ring(thermal::duty_ring());
     ui.on_font_license(|| {
@@ -389,6 +405,7 @@ fn dashboard() -> Result<ExitCode, Box<dyn std::error::Error>> {
     ui.invoke_poll_device();
     desktop::initialize(&ui, saved);
     backdrop::show(&ui)?;
+    let _replay = (probe && !skia && flag("--motion-replay")).then(|| pacing::replay(&ui));
     // Bound the reveal even when an accepted notifier never delivers a frame.
     let launch = ui.as_weak();
     slint::Timer::single_shot(std::time::Duration::from_millis(if skia { 90 } else { 1000 }), move || {
@@ -433,6 +450,14 @@ fn dashboard() -> Result<ExitCode, Box<dyn std::error::Error>> {
                     }
                 }
                 b'!' => hardware::save_error(&ui),
+                b'0'..=b'3' => {
+                    ui.set_reminder(i32::from(code - b'0'));
+                    ui.set_alert_pending(false);
+                }
+                b'?' => {
+                    ui.set_alert_pending(false);
+                    ui.set_alert_error(true);
+                }
                 b'K' | b'k' | b'X' => {
                     ui.set_predator(i32::from(code == b'K'));
                     if ui.get_page() == 5 {
@@ -480,6 +505,13 @@ fn initialize_com() {
 
 fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.iter().any(|a| rimepilot_hardware::charge::Request::parse(a).is_some()) {
+        let [role, pid] = &args[..] else { return Ok(ExitCode::FAILURE) };
+        let Some(request) = rimepilot_hardware::charge::Request::parse(role) else { return Ok(ExitCode::FAILURE) };
+        let Some(pid) = pid.to_str().and_then(|s| s.parse().ok()) else { return Ok(ExitCode::FAILURE) };
+        initialize_com();
+        return Ok(ExitCode::from(u8::from(!rimepilot_hardware::charge::serve(request, pid))));
+    }
     if args.iter().any(|a| a == "--hardware" || a == "--sensors" || a == "--frames") {
         let [role, pid] = &args[..] else { return Ok(ExitCode::FAILURE) };
         if role != "--hardware" && role != "--sensors" && role != "--frames" {
@@ -505,6 +537,22 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             }
         }
         return Ok(ExitCode::FAILURE);
+    }
+    if args.first().is_some_and(|a| a == "--validate-hardware") {
+        let elevated_reads = match args.as_slice() {
+            [_] => false,
+            [_, option] if option == "--read-sensors" => true,
+            _ => return Ok(ExitCode::FAILURE),
+        };
+        initialize_com();
+        return Ok(diagnostics::validation::run(elevated_reads));
+    }
+    if args.first().is_some_and(|a| a == "--compatibility") {
+        if args.len() != 1 {
+            return Ok(ExitCode::FAILURE);
+        }
+        initialize_com();
+        return Ok(diagnostics::validation::compatibility());
     }
     if args.first().is_some_and(|a| a == "--identify") {
         return Ok(diagnostics::identify());
@@ -626,11 +674,25 @@ fn dashboard_pointer_and_navigation() {
         ui.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
         slint::platform::update_timers_and_animations();
     };
+    for (fa, x) in [(false, 875.), (true, 205.)] {
+        ui.set_fa(fa);
+        click(x, 600.);
+        assert!(ui.get_care_open() && ui.get_covered());
+        assert!(ui.get_inspecting() && !ui.get_candidate());
+        ui.invoke_charge_limit(1);
+        ui.invoke_set_reminder(2);
+        assert!(!ui.get_limit_busy() && !ui.get_alert_pending());
+        key(Key::Escape.into());
+        assert!(!ui.get_care_open() && !ui.get_covered());
+    }
+    ui.set_fa(false);
     palette();
     assert!(ui.get_commands_open() && ui.get_covered());
     key(Key::DownArrow.into());
     key(Key::Return.into());
     assert!(ui.get_analysis() && !ui.get_commands_open());
+    click(530., 143.);
+    assert!(ui.get_compare_halves());
     for seconds in [24, 12, 12] {
         ui.window().dispatch_event(WindowEvent::PointerScrolled {
             position: LogicalPosition::new(521., 345.),
@@ -739,8 +801,18 @@ fn dashboard_pointer_and_navigation() {
         assert!(ui.get_report().contains("features"));
         click(18., 120.);
         assert_eq!(ui.get_access(), 0);
+        assert_eq!(ui.get_support_tab(), 0);
+        click(if fa { 370. } else { 690. }, 318.);
+        assert_eq!(ui.get_support_tab(), 1);
+        click(if fa { 160. } else { 900. }, 318.);
+        assert_eq!(ui.get_support_tab(), 2);
+        click(if fa { 160. } else { 900. }, 255.);
+        assert!(ui.get_care_open());
+        key(Key::Escape.into());
+        assert!(!ui.get_care_open());
         ui.invoke_navigate(0);
         slint::platform::update_timers_and_animations();
+        assert_eq!(ui.get_support_tab(), 0);
     }
     // Check release hit targets without constructing a client or prompting for UAC.
     let releases = Rc::new(Cell::new(0));
@@ -775,10 +847,27 @@ fn dashboard_pointer_and_navigation() {
     ui.invoke_navigate(2);
     let games = ui.global::<Gaming>();
     assert!(games.get_local());
+    games.invoke_configure(true, 86);
+    assert!(!games.get_battery() && games.get_threshold() == 0);
+    games.invoke_configure(true, 85);
+    assert!(games.get_battery() && games.get_threshold() == 85);
+    games.invoke_switch_mode(1);
+    assert_eq!(games.get_mode(), 1);
+    assert!(matches!(games.get_reason().as_str(), "standby" | "power"));
+    games.invoke_configure(false, 0);
+    assert!(games.get_battery() && games.get_threshold() == 85);
+    assert!(!games.invoke_edit(-1, "Game.exe".into(), false));
+    games.invoke_switch_mode(0);
+    assert!(games.get_reason().is_empty());
+    games.invoke_configure(false, 90);
     assert!(games.invoke_edit(-1, "Mock.exe".into(), false));
+    assert!(games.invoke_edit(0, "toggle".into(), false));
+    assert_eq!(games.get_portable(), r#"[["Mock.exe","eco"]]"#);
     assert!(!games.invoke_edit(-1, "mock.EXE".into(), true));
     assert!(!games.invoke_edit(-2, r#"[["mock.exe","turbo"]]"#.into(), false));
     assert!(games.invoke_edit(-2, r#"[["another.exe","eco"]]"#.into(), false));
+    assert_eq!(games.get_threshold(), 90);
+    assert!(!games.get_battery());
     games.invoke_switch_mode(2);
     games.invoke_toggle_keys();
     assert_eq!(games.get_mode(), 0);
@@ -892,6 +981,11 @@ fn dashboard_pointer_and_navigation() {
     assert_eq!(studio.get_draft().face, 0);
     click(555., 384.);
     assert_eq!(studio.get_draft().face, 3);
+    let before = studio.get_draft();
+    click(673., 342.);
+    assert_eq!(studio.get_draft().second, before.accent);
+    click(673., 342.);
+    assert_eq!(studio.get_draft(), before);
     let confirmations = ui.get_confirmations();
     click(775., 554.);
     assert_eq!(ui.get_confirmations(), confirmations + 1);
@@ -904,6 +998,9 @@ fn dashboard_pointer_and_navigation() {
     ui.window().dispatch_event(WindowEvent::Resized { size: LogicalSize::new(820., 580.) });
     slint::platform::update_timers_and_animations();
     studio.invoke_open(1);
+    slint::platform::update_timers_and_animations();
+    click(145., 130.);
+    assert!(studio.get_layout().history && studio.get_layout().hide);
     slint::platform::update_timers_and_animations();
     click(648., 494.);
     assert_eq!(studio.get_layout(), Deck::default());
@@ -941,7 +1038,41 @@ fn dashboard_pointer_and_navigation() {
     assert_eq!(ui.get_page(), 0);
     ui.set_quality(2);
     ui.set_fa(false);
+    let original_reading = ui.get_data();
+    for (ac, battery, charging, en, fa) in [
+        (1, 49, true, "Charging", "در حال شارژ"),
+        (1, 100, true, "Charging", "در حال شارژ"),
+        (1, 100, false, "Fully charged", "شارژ کامل"),
+        (1, 80, false, "Plugged in", "متصل به برق"),
+        (0, 15, false, "Low battery", "شارژ کم"),
+        (0, 16, false, "On battery", "روی باتری"),
+        (-1, -1, false, "Power unknown", "منبع نامشخص"),
+    ] {
+        ui.set_data(Reading { ac, battery, charging, ..original_reading.clone() });
+        for (rtl, label) in [(true, fa), (false, en)] {
+            ui.set_fa(rtl);
+            assert_eq!(ui.get_power_label(), label);
+        }
+    }
+    ui.set_data(original_reading);
     ui.set_triton_map(false);
+    for rtl in [false, true] {
+        ui.set_fa(rtl);
+        slint::platform::update_timers_and_animations();
+        assert!(ui.get_monitoring_only());
+        let banner = |x| click(if rtl { 1060. - x } else { x }, 196.);
+        banner(400.);
+        assert!(ui.get_care_open());
+        key(Key::Escape.into());
+        banner(272.);
+        assert!(ui.get_analysis());
+        key(Key::Escape.into());
+        banner(144.);
+        assert_eq!(ui.get_page(), 4);
+        ui.invoke_navigate(0);
+        slint::platform::update_timers_and_animations();
+    }
+    ui.set_fa(false);
     ui.invoke_navigate(1);
     slint::platform::update_timers_and_animations();
     click(916., 104.);

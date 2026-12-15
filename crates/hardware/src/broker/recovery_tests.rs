@@ -274,6 +274,8 @@ fn terminal_outcomes_have_english_and_persian_guidance() {
         "recovery-storage",
         "recovery-layout",
         "lost-control",
+        "fan-unconfirmed",
+        "turbo-unconfirmed",
     ] {
         let en = crate::broker::session_notice(reason, false).unwrap();
         let fa = crate::broker::session_notice(reason, true).unwrap();
@@ -312,6 +314,7 @@ fn recovery_does_not_repeat_a_successful_step_or_a_clean_idle_tick() {
         s.power(false, AC);
     }
     assert_eq!(writes.get(), 1);
+    assert!(!s.ctl.hw.calls.borrow().iter().any(|(m, _)| *m == GetGamingFanBehavior));
     assert_eq!(s.ctl.hw.sets(), []);
     s.end("released");
     assert_eq!(writes.get(), 2);
@@ -356,6 +359,100 @@ fn explicit_auto_requires_a_real_readback_before_success() {
 }
 
 #[test]
+fn ignored_manual_and_profile_changes_cannot_report_success_or_save() {
+    for (key, arg) in [
+        ("fan", json!([0, "max"])),
+        ("fan", json!([1, "custom"])),
+        ("mode", json!("balanced")),
+        ("mode", json!("eco")),
+        ("mode", json!("turbo")),
+        ("game", json!("balanced")),
+    ] {
+        let (mut s, record) = session(0);
+        s.start(Some(Settings { turbo_button: false, ..Default::default() }), AC);
+        *s.ctl.hw.ignore_fans.borrow_mut() = true;
+        s.save_settings = |_| panic!("unconfirmed profile saved");
+        assert_eq!(s.reply(key, &arg), json!({"ended":"fan-unconfirmed"}), "{arg}");
+        assert!(s.ctl.fans_on_auto());
+        assert_eq!(record.get(), 0);
+    }
+}
+
+#[test]
+fn third_slot_must_match_even_when_first_gpu_slot_is_correct() {
+    let (mut s, record) = session(0);
+    s.start(Some(balanced()), AC);
+    s.ctl.hw.replies.borrow_mut().insert((GetGamingFanBehavior, 16), 0x1_0000);
+    assert_eq!(s.reply("mode", &json!("balanced"))["ended"], "fan-unconfirmed");
+    assert!(s.ctl.fans_on_auto());
+    assert_eq!(record.get(), 0);
+}
+
+#[test]
+fn absent_third_slot_suspends_writes_and_preserves_journal() {
+    let (mut s, record) = session(0);
+    s.start(Some(balanced()), AC);
+    s.ctl.hw.replies.borrow_mut().insert((GetGamingFanBehavior, 16), 0);
+    s.ctl.hw.take();
+    s.commit_profile();
+    assert_eq!(s.ended, Some("recovery-layout"));
+    assert_eq!(s.ctl.hw.sets(), []);
+    assert_eq!(record.get(), FANS);
+}
+
+#[test]
+fn missing_slot_during_release_never_reuses_the_original_mask() {
+    let (mut s, record) = session(0);
+    s.start(Some(balanced()), AC);
+    s.ctl.hw.replies.borrow_mut().insert((GetGamingFanBehavior, 16), 0);
+    s.ctl.hw.take();
+    assert_eq!(s.reply("release", &Value::Null), json!({"ended":"recovery-pending"}));
+    assert_eq!(s.ctl.hw.sets(), []);
+    assert_eq!(record.get(), FANS);
+}
+
+#[test]
+fn turbo_gpu_readback_accepts_the_firmware_prefix_but_checks_the_level() {
+    let (mut s, record) = session(0);
+    s.start(Some(Settings { turbo: true, turbo_button: false, ..Default::default() }), AC);
+    s.ctl.hw.replies.borrow_mut().insert((GetGamingMiscSetting, 5), 0x2200);
+    s.commit_profile();
+    assert_eq!(s.ended, None);
+    s.ctl.hw.replies.borrow_mut().insert((GetGamingMiscSetting, 5), 0x2000);
+    s.commit_profile();
+    assert_eq!(s.ended, Some("turbo-unconfirmed"));
+    assert!(s.ctl.fans_on_auto());
+    assert_eq!(record.get(), 0);
+}
+
+#[test]
+fn no_custom_curve_after_ignored_restart() {
+    let (mut s, record) = session(0);
+    s.start(Some(balanced()), AC);
+    temp(&s, Sensor::GpuTemp, 255);
+    s.tick();
+    *s.ctl.hw.ignore_fans.borrow_mut() = true;
+    temp(&s, Sensor::GpuTemp, 68);
+    s.tick();
+    s.tick();
+    assert_eq!(s.ended, Some("fan-unconfirmed"));
+    assert_eq!(record.get(), 0);
+}
+
+#[test]
+fn ignored_turbo_flag_or_led_cannot_commit() {
+    for method in [SetGamingMiscSetting, SetGamingLed] {
+        let (mut s, record) = session(0);
+        s.start(Some(Settings { turbo_button: false, ..Default::default() }), AC);
+        *s.ctl.hw.fail.borrow_mut() = Some((method, 0));
+        s.save_settings = |_| panic!("unconfirmed Turbo saved");
+        assert_eq!(s.reply("mode", &json!("turbo")), json!({"ended":"turbo-unconfirmed"}));
+        assert_eq!(record.get(), 0);
+        assert!(s.ctl.fans_on_auto());
+    }
+}
+
+#[test]
 fn journal_clear_failure_never_reports_a_clean_exit() {
     let (mut s, _) = session(0);
     s.recovery =
@@ -392,6 +489,8 @@ fn game_modes_are_temporary_power_aware_and_do_not_leak_into_preferences() {
     s.power(false, (false, Some(90)));
     assert!(s.ctl.settings.eco);
     s.power(false, AC);
+    assert!(s.ctl.settings.eco);
+    s.power_at(false, AC, Instant::now() + Duration::from_secs(5));
     assert!(s.ctl.settings.balanced);
     assert_eq!(s.reply("game", &json!("eco"))["state"]["game"], "eco");
     s.save_settings = |saved| {
@@ -446,4 +545,109 @@ fn game_power_transition_cannot_bypass_sensor_recovery() {
     assert!(s.ctl.fans_on_auto());
     s.tick();
     assert!(!s.ctl.fans_on_auto());
+}
+
+#[test]
+fn standby_handles_battery_without_a_game_and_restores_the_original_manual_profile() {
+    let (mut s, record) = session(0);
+    s.start(Some(Settings { turbo_button: false, ..Default::default() }), AC);
+    s.save_settings = |_| panic!("never persist temporary changes");
+    s.ctl.hw.take();
+    assert_eq!(s.reply("game", &json!("standby"))["state"]["reason"], "standby");
+    assert_eq!(s.ctl.hw.sets().len(), 0);
+    s.power(false, (true, Some(29)));
+    assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["reason"], "power");
+    assert!(s.ctl.settings.eco);
+    assert_eq!(record.get(), FANS | ECO);
+    s.reply("game", &json!(["balanced", 85]));
+    assert!(s.ctl.settings.eco);
+    s.reply("game", &json!("standby"));
+    s.power(false, (true, Some(39)));
+    let t = Instant::now();
+    s.power_at(false, AC, t);
+    assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["reason"], "reconnecting");
+    s.power_at(true, AC, t + Duration::from_secs(9));
+    assert!(s.ctl.settings.eco);
+    s.power_at(false, AC, t + Duration::from_secs(14));
+    assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["mode"], "manual");
+    assert_eq!(record.get(), 0);
+    s.save_settings = |saved| {
+        assert!(saved.balanced && !saved.eco);
+        Ok(())
+    };
+    s.reply("mode", &json!("balanced"));
+    s.power(false, (false, None));
+    assert!(s.game.is_none() && s.ctl.settings.balanced);
+}
+
+#[test]
+fn thermal_eco_keeps_balanced_fans_and_releases_only_after_sustained_cooling() {
+    let (mut s, record) = session(0);
+    s.start(Some(balanced()), AC);
+    s.save_settings = |_| panic!("temporary mode persisted");
+    let at = Instant::now();
+    s.reply("game", &json!(["balanced", 85]));
+    temp(&s, Sensor::GpuTemp, 91);
+    for i in 0..3 {
+        s.tick_at(at + Duration::from_secs(i * 2));
+    }
+    let report = s.reply("heartbeat", &Value::Null);
+    assert_eq!(report["state"]["reason"], "thermal");
+    assert_eq!(report["state"]["mode"], "eco");
+    assert_eq!(s.ctl.active_curve(), Some(&s.ctl.settings.balanced_curve));
+    assert_eq!(record.get(), FANS | ECO);
+    temp(&s, Sensor::GpuTemp, 0);
+    s.tick_at(at + Duration::from_secs(6));
+    assert!(s.ctl.fans_on_auto() && s.ctl.settings.eco);
+    s.power(true, AC);
+    temp(&s, Sensor::GpuTemp, 70);
+    for i in 4..13 {
+        s.tick_at(at + Duration::from_secs(i * 2));
+        assert!(s.ctl.settings.eco);
+    }
+    s.tick_at(at + Duration::from_secs(26));
+    assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["reason"], "balanced");
+    assert!(!s.ctl.thermal_eco && s.ctl.settings.balanced);
+    assert_eq!(record.get(), FANS);
+}
+
+#[test]
+fn manual_eco_and_release_end_the_thermal_override() {
+    for manual in [true, false] {
+        let (mut s, _) = session(0);
+        s.start(Some(balanced()), AC);
+        s.reply("game", &json!(["balanced", 90]));
+        temp(&s, Sensor::CpuTemp, 92);
+        for i in 0..3 {
+            s.tick_at(Instant::now() + Duration::from_secs(i * 2));
+        }
+        assert!(s.ctl.thermal_eco);
+        if manual {
+            s.reply("mode", &json!("eco"));
+            assert_eq!(s.ctl.active_curve(), Some(&s.ctl.settings.eco_curve));
+        } else {
+            s.reply("game", &Value::Null);
+            assert!(s.ctl.settings.balanced);
+        }
+        assert!(!s.ctl.thermal_eco && s.game.is_none());
+    }
+}
+
+#[test]
+fn reject_invalid_smart_rules_before_arming_any_write() {
+    let (mut s, _) = session(0);
+    s.start(Some(balanced()), AC);
+    s.ctl.hw.take();
+    for arg in [
+        json!(["turbo", 85]),
+        json!(["eco", 85]),
+        json!(["balanced", 0]),
+        json!(["balanced", 100]),
+        json!(["balanced", 85, 0]),
+        json!(["balanced", -1]),
+        json!({"game":"eco"}),
+    ] {
+        assert!(s.reply("game", &arg)["error"].is_string());
+    }
+    assert!(s.game.is_none() && s.ctl.hw.sets().is_empty());
 }

@@ -16,6 +16,8 @@ In Slint choose **End control** in Overview or the device panel and confirm. Thi
 
 The broker asks every detected fan slot for its mode before reporting a successful Auto handoff. This verifies the reported mode. It cannot verify the mechanical operation of the fans. Recovery leaves saved curves, manual percentages, lighting, display and USB preferences intact. A later approved session can apply saved profiles again.
 
+Profile transitions check the expected mode of the CPU fan and both GPU fans individually, including mixed manual choices. Curve fallback to Auto and restart in Custom also require confirmation. Steady curve ticks do not add mode queries. An owned Turbo transition checks the reported flag, GPU level and LED when available. A mismatch stops the session before saving the change. A missing slot suspends writes through the old layout. Mode confirmation does not validate the requested duty percentage, actual RPM or airflow.
+
 ## If something goes wrong
 
 - **Sensor interruption** during Balanced or Eco switches both groups to Auto. Two consecutive valid CPU and GPU temperature samples are required to restart the curve. Readings come from the device adapter. The Windows GPU display fallback never drives cooling.
@@ -46,7 +48,7 @@ cargo test --locked --lib system::tests::recovery_marker_round_trip_in_an_isolat
 
 ## Physical validation still required
 
-Use a dedicated PT515-51 with a known baseline and no competing controller. Record BIOS, app build, starting fan modes, power source, active power plan and GPU settings. Keep the system idle for the first checks. Stop if readings are unavailable or behavior is unexpected. Never force a fault during a game or stress test.
+Start with the [sensor check](device-support.md#read-only-field-check). Use a dedicated PT515-51 with a known baseline and no competing controller. Record BIOS, app build, starting fan modes, power source, active power plan and GPU settings. Keep the system idle for the first checks. Stop if readings are unavailable or behavior is unexpected. Never force a fault during a game or stress test.
 
 | Scenario | Evidence to record |
 | --- | --- |

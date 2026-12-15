@@ -1,6 +1,6 @@
 //! Window-local offscreen pass. No readback, timers or extra render thread.
 //! The CPU binding remains active until the first successful GPU draw.
-use crate::{desktop, Dashboard, Motion, Wave};
+use crate::{pacing, Dashboard, Motion, Wave};
 use glow::{self as gl, HasContext};
 use slint::{BorrowedOpenGLTextureBuilder, ComponentHandle, GraphicsAPI, RenderingState};
 
@@ -200,12 +200,15 @@ impl Surface {
 
 pub fn attach(ui: &Dashboard, probe: bool, enabled: bool) {
     let weak = ui.as_weak();
-    let mut pacing = probe.then(desktop::measure_pacing);
+    let mut pacing = probe.then(pacing::Probe::new);
     let mut surface = Surface::default();
     // Start the reveal after a frame has actually been painted. Startup
     // compilation and DPI negotiation may outlast a fixed timer.
     let mut first_frame = true;
     let registered = ui.window().set_rendering_notifier(move |state, api| {
+        if let Some(probe) = &mut pacing {
+            probe.record(&state);
+        }
         if first_frame && matches!(state, RenderingState::AfterRendering) {
             first_frame = false;
             let dashboard = weak.clone();
@@ -230,9 +233,6 @@ pub fn attach(ui: &Dashboard, probe: bool, enabled: bool) {
                 RenderingState::RenderingTeardown => surface.reset(weak.upgrade().as_ref(), probe),
                 _ => (),
             }
-        }
-        if let Some(measure) = pacing.as_mut() {
-            measure(state);
         }
     });
     if registered.is_err() {

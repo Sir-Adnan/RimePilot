@@ -1,5 +1,5 @@
 import { Studio } from "../themes/style.slint";
-import { Ink, Motion, Label, Action } from "../components/components.slint";
+import { Ink, Motion, Label, Symbol, Action } from "../components/components.slint";
 
 export component Presets inherits Rectangle {
     in property <bool> fa;
@@ -18,13 +18,23 @@ export component Presets inherits Rectangle {
         border-color: self.primary ? Ink.gold : self.hovered ? tone : Ink.edge;
         primary: !Studio.current.custom && Ink.theme == i;
         description: name; custom-content: true;
-        // A two-tone sample uses the preset's colors, independent of the active palette.
+        // Keep the preview independent of the current palette.
         Rectangle {
-            y: 12px; height: 6px; width: min(parent.width - 26px,36px + parent.emphasis * 18px);
-            border-radius: 3px; background: @linear-gradient(90deg, tone 52%, Ink.base-second(i));
+            y: 7px; height: 16px; width: 43px;
+            private property <length> pitch: 12px + 2px*parent.emphasis;
+            for swatch[k] in [tone,Ink.base-second(i),i == 6 ? #eff0fa : #353847]: Rectangle {
+                width: 15px; height: self.width; border-radius: self.width/2;
+                x: k * parent.pitch;
+                background: swatch; border-color: #ffffff55; border-width: 1phx;
+            }
+        }
+        if self.primary: Rectangle {
+            x: root.fa ? 7px : parent.width - 22px; y: 7px;
+            width: 15px; height: self.width; border-radius: 8px; background: Ink.gold;
+            Symbol {width:11px; source:@image-url("../../assets/icons/Check.svg"); tone: Ink.light ? white : #11131d;}
         }
         Label {
-            y: 21px; height: 30px; width: parent.width - 8px; text: parent.name;
+            y: 24px; height: 28px; width: parent.width - 8px; text: parent.name;
             color: i == 6 ? #201b3d : #fff; font-weight: 600; horizontal-alignment: center;
         }
         hit => {root.select(i);}

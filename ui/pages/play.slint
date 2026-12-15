@@ -1,4 +1,4 @@
-import { Action, Label, Ink, Motion } from "../components/components.slint";
+import { Action, Label, Ink, Motion, Symbol } from "../components/components.slint";
 import { Gaming } from "gaming.slint";
 export struct FrameBar { level: float, fps:string,ms:string,cpu:int,ram:int,ct:int,gt:int }
 export struct FrameReport { game:string, fps:string,ms:string,p99:string,slow:string,count:string,cpu:int,ram:int,ct:int,gt:int,bars:[FrameBar] }
@@ -18,6 +18,20 @@ export global Play {
     callback copy-data() -> string;
 }
 
+component Placement inherits Rectangle {
+    width: 44px; height: 28px;
+    background: #101725; border-radius: 5px;
+    border-color: Ink.edge; border-width: 1phx;
+    Rectangle {
+        opacity: Play.layout == 0 ? 0 : 1;
+        width: 16px; height: Play.layout == 1 ? 5px : 10px;
+        x: mod(Play.corner,2)==0 ? 4px : parent.width - self.width - 4px;
+        y: Play.corner < 2 ? 4px : parent.height - self.height - 4px;
+        background: @linear-gradient(110deg,#89ebc3,#a9bdff); border-radius: 2px;
+        animate x,y,height,opacity {duration:Motion.smooth ? 265ms : Motion.fast; easing:cubic-bezier(0.19,0.82,0.23,1);}
+    }
+}
+
 export component PlayPanel inherits Rectangle {
     in property <bool> fa;
     private property <FrameReport> r: Play.report;
@@ -34,7 +48,11 @@ export component PlayPanel inherits Rectangle {
     height: 479px;
     Rectangle {
         height: 202px; y: 0px; border-radius: 15px;
-        background: @linear-gradient(120deg,#111a2d,#1c2039 58%,#302548);
+        background: @linear-gradient(120deg,#0d1826,#19233c 58%,#292547);
+        Rectangle {
+            width: parent.width * 0.58; x: root.fa ? parent.width - self.width : 0px;
+            background: @radial-gradient(circle,#89ebc315,#89ebc300 70%);
+        }
         Rectangle {
             width: parent.width - 30px;
             Rectangle {
@@ -49,7 +67,7 @@ export component PlayPanel inherits Rectangle {
             }
             Action {width: 119px; height: 31px; x: root.fa ? 0px : parent.width - self.width; y: 9px;
                 background: self.hovered ? #ffffff38 : #ffffff19;
-                available: Play.enabled || Gaming.mode > 0;
+                available: Play.enabled || (Gaming.mode > 0 && Gaming.rules.length > 0);
                 Label {color: #fbfaff; font-weight: 600; text: Play.enabled ? (root.fa ? "پایان پایش" : "Stop tracking") : (root.fa ? "شروع پایش" : "Start tracking");}
                 description: root.fa ? "تغییر وضعیت پایش" : "Toggle monitoring";
                 hit => {Play.action(Play.enabled ? 0 : 1);}
@@ -73,7 +91,14 @@ export component PlayPanel inherits Rectangle {
                     border-radius: 2px;
                     animate height {duration:Motion.fast; easing:ease-out;}
                 }
-                if !root.has-data: Label {color: #c4cce1; text: root.fa ? "نمودار پس از ورود به بازی ظاهر می‌شود" : "Focus a matched game to see samples";}
+                if !root.has-data: HorizontalLayout {
+                    alignment: center; spacing: 10px;
+                    Rectangle {
+                        width: 21px;
+                        Symbol {width: 21px; tone: #89ebc3; source: @image-url("../../assets/icons/Game.svg");}
+                    }
+                    Label {color: #d7ddf6; text: root.fa ? "پس از ورود به بازی، نمونه‌ها را اینجا می‌بینید" : "Focus a matched game to see samples";}
+                }
                 mouse := TouchArea {
                     mouse-cursor: root.has-data ? pointer : default;
                     clicked => {root.pin=root.pin<0 ? root.hover : -1;}
@@ -121,20 +146,30 @@ export component PlayPanel inherits Rectangle {
     }
     Rectangle {
         height: 33px; y: 322px;
-        Label {width: 108px; x: root.fa ? parent.width - self.width : 0px; font-weight: 600; color: Ink.white;
+        Placement {x: root.fa ? parent.width - self.width : 0px;}
+        Label {width: 59px; x: root.fa ? parent.width - 108px : 49px; font-size:12px; font-weight: 600; color: Ink.white;
             horizontal-alignment: root.fa ? right : left; text: root.fa ? "جایگاه" : "Position";}
-        for name[i] in ["↖","↗","↙","↘"]: Action {
+        for i in 4: Action {
             height: 32px; width: (parent.width - 128px)/4; x: (root.fa ? 0px : 114px) + i*(self.width + 4px);
-            label: name; available: Play.layout!=0; primary: Play.corner==i;
+            custom-content:true; available: Play.layout!=0; primary: Play.corner==i && self.available;
             description: (root.fa ? ["بالا چپ","بالا راست","پایین چپ","پایین راست"] : ["Top left","Top right","Bottom left","Bottom right"])[i];
             border-width: 1px; border-color: self.primary ? Ink.gold : Ink.edge;
+            Rectangle {
+                width: 23px; height: 16px; border-radius: 4px;
+                border-width: 1.3px; border-color: parent.primary ? Ink.gold : Ink.dim;
+                Rectangle {
+                    x: mod(i,2)==0 ? 4px : 11px; y: i < 2 ? 4px : 8px;
+                    width: 8px; height: 4px; border-radius: 1px;
+                    background: parent.border-color;
+                }
+            }
             hit => {Play.corner=i;}
         }
     }
     Label {
         height: 57px; y: 361px; width: parent.width; wrap: word-wrap;
         horizontal-alignment: root.fa ? right : left; color: root.denied ? Ink.gold : Ink.soft;
-        text: !Play.enabled ? (Gaming.mode==0 ? (root.fa ? "در بخش پروفایل‌ها بازی را اضافه و پیش‌نمایش را فعال کنید." : "Add a game in Profiles and switch detection to Preview.") :
+        text: !Play.enabled ? (Gaming.mode==0 || Gaming.rules.length == 0 ? (root.fa ? "در بخش پروفایل‌ها بازی را اضافه و پیش‌نمایش را فعال کنید." : "Add a game in Profiles and switch detection to Preview.") :
             (root.fa ? "پایش را شروع کنید و به بازی برگردید. داده‌ها فقط در حافظه می‌مانند." : "Start tracking, then switch to your game. Data stays in memory.")) :
             Play.hud-error ? (root.fa ? "نمایش روی بازی در دسترس نیست" : "Overlay unavailable") :
             root.denied ? ((Play.status==3 ? (root.fa ? "منبع فریم قطع شد." : "Frame source unavailable.") : (root.fa ? "دسترسی به فریم‌ها تأیید نشد." : "Frame access denied.")) +

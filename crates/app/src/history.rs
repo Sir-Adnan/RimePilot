@@ -89,6 +89,7 @@ impl History {
         let mut high = -1;
         let mut tail = None;
         let (mut total, mut count) = (0, 0);
+        let (mut early_sum, mut early_count) = (0, 0);
         let mut samples = self.samples(seconds).peekable();
         while let Some((fraction, p)) = samples.next() {
             tail = None;
@@ -152,6 +153,10 @@ impl History {
             previous = Some((x, y, p.when));
             total += value;
             count += 1;
+            if fraction < 0.5 {
+                early_sum += value;
+                early_count += 1;
+            }
             bins[value as usize] += 1;
             high = high.max(value);
         }
@@ -171,7 +176,10 @@ impl History {
                 break;
             }
         }
+        let average = |sum: i32, n: i32| (sum + n / 2).checked_div(n).unwrap_or(-1);
         Trace {
+            early: average(early_sum, early_count),
+            recent: average(total - early_sum, count - early_count),
             low,
             percentile,
             count,
@@ -182,7 +190,7 @@ impl History {
             first: tail.unwrap_or_default().1,
             second: tail.unwrap_or_default().2,
             peak: high,
-            mean: if count == 0 { -1 } else { (total + count / 2) / count },
+            mean: average(total, count),
         }
     }
 
@@ -208,14 +216,28 @@ impl History {
 
     fn closest(&self, seconds: i32) -> Option<(f32, &Point)> {
         let x = self.hover?;
-        self.samples(seconds).min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs()))
+        let end = self.points.back()?.when;
+        let fraction = |p: &Point| 1. - end.duration_since(p.when).as_secs_f32() / seconds as f32;
+        // A high-rate mouse should only compare the two neighbours. Keep
+        // the earlier sample on ties and never select outside the zoom.
+        let right = self.points.partition_point(|p| fraction(p) < x);
+        self.points
+            .range(right.saturating_sub(1)..(right + 1).min(self.points.len()))
+            .map(|p| (fraction(p), p))
+            .filter(|(at, _)| *at >= 0.)
+            .min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs()))
     }
 
     pub fn cursor(&mut self, seconds: i32) -> Cursor {
-        if self.pinned.is_some() && !self.samples(seconds).any(|(_, p)| Some(p.when) == self.pinned) {
+        let pinned = self.pinned.and_then(|when| {
+            let at = self.points.binary_search_by_key(&when, |p| p.when).ok()?;
+            let p = &self.points[at];
+            let x = 1. - self.points.back()?.when.duration_since(when).as_secs_f32() / seconds as f32;
+            (x >= 0.).then_some((x, p))
+        });
+        if pinned.is_none() {
             self.pinned = None;
         }
-        let pinned = self.pinned.and_then(|when| self.samples(seconds).find(|(_, p)| p.when == when));
         let Some((x, p)) = pinned.or_else(|| self.closest(seconds)) else { return Cursor::default() };
         Cursor { active: true, pinned: pinned.is_some(), x, stamp: p.label.clone(), cpu: p.values[0], ram: p.values[1] }
     }
@@ -226,6 +248,39 @@ mod tests {
     use super::*;
     fn point(start: Instant, seconds: u64, cpu: i32) -> Point {
         Point { when: start + Duration::from_secs(seconds), values: [cpu, 52], label: seconds.to_string().into() }
+    }
+
+    #[test]
+    fn halves_split_at_elapsed_midpoint_without_filling_gaps() {
+        let mut h = History::default();
+        let start = Instant::now();
+        for (t, v) in [(0, 99), (4, 10), (5, -1), (7, 20), (10, 60), (16, 100)] {
+            h.push(point(start, t, v));
+        }
+        let full = h.trace(0, 12, 100);
+        assert_eq!((full.early, full.recent), (15, 80));
+        let short = h.trace(0, 4, 100);
+        assert_eq!((short.early, short.recent), (-1, 100));
+    }
+
+    #[test]
+    fn fast_lookup_matches_visible_nearest_sample_after_wrap_and_zoom() {
+        let start = Instant::now();
+        let mut h = History::default();
+        for n in 0..530 {
+            h.push(point(start + Duration::from_millis(n * 837), 0, (n % 100) as i32));
+        }
+        for span in [4, 12, 24, 60, 300] {
+            for n in 0..=500 {
+                let x = n as f32 / 500.;
+                let (at, p) = h.samples(span).min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs())).unwrap();
+                let expected = (at, p.values[0]);
+                let got = h.inspect(x, false, span);
+                assert_eq!((got.x, got.cpu), expected);
+            }
+        }
+        assert!(h.inspect(0., true, 300).pinned);
+        assert!(!h.cursor(12).pinned);
     }
 
     #[test]

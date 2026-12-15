@@ -29,19 +29,51 @@ pub(super) fn decode(raw: &str) -> Option<Rules> {
     Some(rules)
 }
 
-pub(super) fn load(path: &Path) -> Option<Rules> {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Config {
+    pub games: Rules,
+    pub battery: bool,
+    pub threshold: u8,
+}
+
+impl Config {
+    fn parse(raw: &str) -> Option<Self> {
+        if raw.len() > 16384 {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+        if v.is_array() {
+            return Some(Self { games: decode(raw)?, ..Self::default() });
+        }
+        if v.as_object()?.len() != 4 || v["version"] != 2 {
+            return None;
+        }
+        let threshold = u8::try_from(v["threshold"].as_u64()?).ok()?;
+        if !rimepilot_hardware::profiles::valid_threshold(threshold) {
+            return None;
+        }
+        Some(Self { games: decode(&v["games"].to_string())?, battery: v["battery"].as_bool()?, threshold })
+    }
+}
+
+pub(super) fn load(path: &Path) -> Option<Config> {
     if !path.try_exists().ok()? {
-        return Some(vec![]);
+        return Some(Config::default());
     }
     if fs::metadata(path).ok()?.len() > 16384 {
         return None;
     }
-    decode(&fs::read_to_string(path).ok()?)
+    Config::parse(&fs::read_to_string(path).ok()?)
 }
 
-pub(super) fn save(path: &Path, rules: &Rules) -> Option<()> {
-    let raw = serde_json::to_string(rules).ok()?;
-    decode(&raw)?;
+pub(super) fn save(path: &Path, config: &Config) -> Option<()> {
+    let raw = if !config.battery && config.threshold == 0 {
+        serde_json::to_string(&config.games).ok()?
+    } else {
+        serde_json::json!({"version":2,"games":config.games,"threshold":config.threshold,"battery":config.battery})
+            .to_string()
+    };
+    Config::parse(&raw)?;
     fs::create_dir_all(path.parent()?).ok()?;
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&tmp, raw).ok()?;
@@ -137,10 +169,26 @@ fn snapshot_matches_current_process_by_basename() {
 fn disk_roundtrip_keeps_the_last_valid_rules() {
     let path = std::env::temp_dir().join(format!("rimepilot-rules-{}.json", std::process::id()));
     assert!(!path.exists());
-    let rules = vec![("Demo.exe".to_string(), "balanced".to_string())];
+    let mut rules = Config { games: vec![("Demo.exe".to_string(), "balanced".to_string())], ..Default::default() };
     save(&path, &rules).unwrap();
     assert_eq!(load(&path).unwrap(), rules);
-    assert!(save(&path, &vec![("Demo.exe".to_string(), "turbo".to_string())]).is_none());
+    assert!(fs::read_to_string(&path).unwrap().starts_with('['));
+    rules.battery = true;
+    rules.threshold = 85;
+    save(&path, &rules).unwrap();
+    assert_eq!(load(&path).unwrap(), rules);
+    for threshold in [1, 80, 100, 255] {
+        assert!(save(&path, &Config { threshold, ..rules.clone() }).is_none());
+    }
+    assert!(save(&path, &Config { games: vec![("Demo.exe".to_string(), "turbo".to_string())], ..Default::default() })
+        .is_none());
+    for bad in [
+        r#"{"version":2,"games":[],"battery":true,"threshold":85,"armed":true}"#,
+        r#"{"version":2,"games":[],"battery":true,"threshold":346}"#,
+        r#"{"version":3,"games":[],"battery":true,"threshold":85}"#,
+    ] {
+        assert!(Config::parse(bad).is_none());
+    }
     assert_eq!(load(&path).unwrap(), rules);
     fs::remove_file(path).unwrap();
 }

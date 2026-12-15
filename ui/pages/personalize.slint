@@ -77,10 +77,22 @@ component ThemeEditor inherits Rectangle {
         pick(c) => {if !Studio.draft.custom {Studio.draft.accent=Ink.preset-accent;} Studio.draft.second=c; Studio.draft.custom=true;}
     }
     Label {
-        y: 149px; height: 24px; width: parent.width; horizontal-alignment: root.fa ? right : left;
+        y: 149px; height: 24px; width: parent.width - 233px; x:root.fa ? 233px : 0px; horizontal-alignment: root.fa ? right : left;
         font-size: 12px;
         text: !root.valid ? (root.fa ? "کد شش رقمی رنگ را وارد کنید" : "Enter a six-digit hex color") :
-            root.fa ? "روشنایی رنگ‌ها برای خوانایی متن تنظیم می‌شود." : "Choose a color to override the palette. Text contrast adjusts automatically.";
+            root.fa ? "کنتراست متن خودکار تنظیم می‌شود." : "Text contrast adjusts automatically.";
+    }
+    for i in 2: Action {
+        y: 148px; width: 112px; height: 27px; x:root.fa ? (1-i)*116px : parent.width - 228px + i*116px;
+        label: i==0 ? (root.fa ? "جابه‌جایی" : "Swap colors") : (root.fa ? "رنگ‌های تم" : "Base colors");
+        primary:true; available:i==0 ? root.valid : Studio.draft.custom || !root.valid;
+        hit => {
+            let a = primary.value;
+            let b = secondary.value;
+            if i==0 {Studio.draft.accent=b; Studio.draft.second=a; Studio.draft.custom=true;}
+            else {Studio.draft.custom=false;}
+            primary.sync(); secondary.sync();
+        }
     }
     for name[i] in ["Segoe UI","Tahoma","Calibri","Gaming"]: Action {
         y: 185px; width: 93px; height: 34px; x: root.fa ? parent.width - self.width - i*99px : i*99px;

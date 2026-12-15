@@ -2,14 +2,14 @@
 
 ## Requirements
 
-RimePilot 0.3.2 targets x64 Windows 10 and 11. The native Slint desktop uses the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe) and a working graphics driver. If OpenGL is unavailable, try `RimePilot.exe --skia` for Direct3D.
+RimePilot 0.3.3 targets x64 Windows 10 and 11. The native Slint desktop uses the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe) and a working graphics driver. If OpenGL is unavailable, try `RimePilot.exe --skia` for Direct3D.
 
-[Check model support](device-support.md) before enabling hardware control. Only the exact Acer Predator PT515-51 profile can request it. Other models can use Windows monitoring.
+[Check model support](device-support.md) before enabling hardware control. Only the exact Acer Predator PT515-51 profile can request gaming control. [Charge limits](battery-care.md#firmware-limit) require a separate check on eligible models.
 
 ## Install
 
-1. Download the [Windows installer](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.2/RimePilot-0.3.2-x64.msi) or the [portable ZIP](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.2/RimePilot-0.3.2-x64.zip) and [SHA256SUMS.txt](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.2/SHA256SUMS.txt).
-2. In your downloads folder run `Get-FileHash .\RimePilot-0.3.2-x64.msi` or change the extension to `.zip`. Compare the SHA-256 with the corresponding entry. This release is unsigned. Hashes check file integrity against the release. They cannot establish publisher identity. Windows may show an unknown publisher warning.
+1. Download the [Windows installer](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.3/RimePilot-0.3.3-x64.msi) or the [portable ZIP](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.3/RimePilot-0.3.3-x64.zip) and [SHA256SUMS.txt](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.3/SHA256SUMS.txt).
+2. In your downloads folder run `Get-FileHash .\RimePilot-0.3.3-x64.msi` or change the extension to `.zip`. Compare the SHA-256 with the corresponding entry. This release is unsigned. Hashes check file integrity against the release. They cannot establish publisher identity. Windows may show an unknown publisher warning.
 3. Run the MSI for your Windows account and open RimePilot from Start. It installs in `%LOCALAPPDATA%\Programs\RimePilot`. For portable use, extract the ZIP to a stable location and launch `RimePilot.exe` there. Both builds keep preferences in your user profile.
 
 ## Coming from PredatorSense

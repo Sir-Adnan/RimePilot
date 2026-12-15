@@ -58,6 +58,26 @@ fn bios(name: PCWSTR) -> String {
 }
 
 impl Device {
+    /// Two additional Nitro models may query the charge policy only.
+    #[must_use]
+    pub fn charge_readable(&self) -> bool {
+        self.charge_candidate()
+            || (self.vendor.eq_ignore_ascii_case("Acer")
+                && ["Nitro AN515-57", "Nitro AN517-54"].iter().any(|name| self.model.eq_ignore_ascii_case(name))
+                && self.profile_id().is_some())
+    }
+
+    /// Dedicated battery allowlist, independent of fan and GPU control.
+    /// See docs/battery-care.md for the reviewed product strings.
+    #[must_use]
+    pub fn charge_candidate(&self) -> bool {
+        self.vendor.eq_ignore_ascii_case("Acer")
+            && ["Nitro AN515-58", "Nitro ANV15-51", "Predator PHN16-71"]
+                .iter()
+                .any(|name| self.model.eq_ignore_ascii_case(name))
+            && self.profile_id().is_some()
+    }
+
     /// Read the local machine identity. Missing metadata selects the read-only Windows path.
     #[must_use]
     pub fn detect() -> Self {
@@ -78,6 +98,18 @@ impl Device {
         catalog::exact(&self.vendor, &self.model).map(|p| p.id)
     }
 
+    /// Only catalog data may flow to the compatibility report.
+    #[must_use]
+    pub fn match_level(&self) -> &'static str {
+        if self.profile_id().is_some() {
+            "exact"
+        } else if self.series.is_some() {
+            "family"
+        } else {
+            "unknown"
+        }
+    }
+
     /// Vendor-neutral identification for both the dashboard and diagnostics.
     #[must_use]
     pub fn info(&self, read_only: bool) -> Value {
@@ -93,7 +125,7 @@ impl Device {
             Provider::AsusInventory => "inventory",
             Provider::Windows => "identity",
         };
-        json!({"schema":1,"profileId":self.profile_id(),"level":level,"series":self.series,"bios":self.bios_version,"vendor":self.vendor,"model":self.model,"family":self.family,"provider":provider,
+        json!({"schema":1,"profileId":self.profile_id(),"match":self.match_level(),"level":level,"series":self.series,"bios":self.bios_version,"vendor":self.vendor,"model":self.model,"family":self.family,"provider":provider,
                "readonly":read_only||self.provider!=Provider::Triton515,"version":env!("CARGO_PKG_VERSION")})
     }
 }
@@ -103,6 +135,51 @@ mod tests {
     use super::*;
     fn provider(v: &str, m: &str) -> Provider {
         Device::resolve(v.into(), m.into(), String::new()).provider
+    }
+    #[test]
+    fn new_profiles_isolate_preferences_and_keep_privileges_separate() {
+        let mut counts = [0; 4];
+        for profile in catalog::MODELS {
+            let vendor = if profile.provider == Provider::AsusInventory { "ASUSTeK COMPUTER INC." } else { "Acer" };
+            let d = Device::resolve(vendor.into(), profile.products[0].into(), String::new());
+            assert_eq!(d.profile_id(), Some(profile.id));
+            assert_eq!(d.match_level(), "exact");
+            assert_eq!(d.provider, profile.provider);
+            assert_eq!(d.charge_candidate(), matches!(profile.id, "acer-an515-58" | "acer-anv15-51" | "acer-phn16-71"));
+            assert_eq!(
+                d.charge_readable(),
+                d.charge_candidate() || matches!(profile.id, "acer-an515-57" | "acer-an517-54")
+            );
+            let short = Device::resolve(vendor.into(), profile.products[1].into(), String::new());
+            assert!(!short.charge_readable());
+            let sibling = Device::resolve(vendor.into(), format!("{} extra", profile.products[0]), String::new());
+            assert_eq!(sibling.match_level(), "family");
+            assert_ne!(sibling.provider, Provider::Triton515);
+            assert!(!sibling.charge_readable());
+            counts[match d.provider {
+                Provider::Triton515 => 0,
+                Provider::AcerProbe => 1,
+                Provider::AsusInventory => 2,
+                Provider::Windows => 3,
+            }] += 1;
+        }
+        assert_eq!(counts, [1, 14, 10, 0]);
+    }
+    #[test]
+    fn charge_candidates_do_not_gain_gaming_control() {
+        for model in ["Nitro AN515-58", "Nitro ANV15-51", "Predator PHN16-71"] {
+            let d = Device::resolve("Acer".into(), model.into(), String::new());
+            assert!(d.charge_candidate());
+            assert_eq!(d.provider, Provider::AcerProbe);
+        }
+        for (vendor, model) in [
+            ("Acer", "AN515-58"),
+            ("ASUS", "Nitro AN515-58"),
+            ("Acer", "Predator PT515-51"),
+            ("Acer", "Nitro AN515-58 beta"),
+        ] {
+            assert!(!Device::resolve(vendor.into(), model.into(), String::new()).charge_candidate());
+        }
     }
     #[test]
     fn report_never_grants_control_to_other_models() {

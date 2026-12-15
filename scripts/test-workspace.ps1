@@ -10,7 +10,15 @@ try {
     if ($versions.Count -ne 1) { throw 'Workspace versions differ' }
     $tree = cargo tree --workspace --locked --prefix none
     if ($LASTEXITCODE -or ($tree -match '^webview2') -or !($tree -match '^slint v')) { throw 'Unexpected desktop dependencies' }
-    $docs = Get-Item README.md,CHANGELOG.md,docs/*.md,assets/fonts/README.md
+    $notes = "docs/releases/v$($versions[0]).md"
+    $docs = Get-Item README.md,CHANGELOG.md,docs/*.md,assets/fonts/README.md,$notes
+    foreach ($page in 'README.md','docs/installation.md',$notes) {
+        $text = Get-Content -Raw -LiteralPath $page
+        foreach ($type in 'msi','zip') {
+            $asset = "https://github.com/Sir-Adnan/RimePilot/releases/download/v$($versions[0])/RimePilot-$($versions[0])-x64.$type"
+            if (!$text.Contains($asset)) { throw "Missing $type link for $versions in $page" }
+        }
+    }
     $count = 0
     foreach ($doc in $docs) {
         $content = Get-Content -Raw -LiteralPath $doc.FullName

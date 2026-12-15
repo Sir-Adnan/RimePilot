@@ -234,6 +234,52 @@ fn wait_for_frame(file: &File, timeout: Duration, interval: Duration) -> io::Res
     }
 }
 
+/// One operation per Windows approval. A read-only child cannot become a writer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BatteryRequest {
+    Check,
+    Limit,
+    Restore,
+}
+
+impl BatteryRequest {
+    fn role(self) -> &'static str {
+        match self {
+            Self::Check => "--battery-check",
+            Self::Limit => "--battery-80",
+            Self::Restore => "--battery-default",
+        }
+    }
+
+    pub fn parse(arg: &std::ffi::OsStr) -> Option<Self> {
+        [Self::Check, Self::Limit, Self::Restore].into_iter().find(|r| arg == r.role())
+    }
+
+    pub fn request(self, active: impl FnOnce() -> bool) -> io::Result<Value> {
+        if elevated()? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let server = create_named(&format!("{}-battery", name(std::process::id())))?;
+        let file = launch_role(server, self.role())?;
+        if !active() {
+            return Err(io::Error::other("cancelled"));
+        }
+        send(&file, &Value::from(self.role()))?;
+        reply(&file, Duration::from_secs(15))
+    }
+
+    pub fn serve(self, pid: u32, execute: impl FnOnce() -> Value) -> io::Result<()> {
+        if !elevated()? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let (file, _peer) = connect_named(pid, &format!("{}-battery", name(pid)))?;
+        if reply(&file, Duration::from_secs(5))? != self.role() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        send(&file, &execute())
+    }
+}
+
 /// Independent, PID-pinned channel for the native frame reader. Never shares
 /// a pipe or a command dispatcher with the hardware controller.
 pub struct FrameChannel {

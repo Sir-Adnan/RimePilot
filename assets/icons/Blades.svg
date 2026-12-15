@@ -1,8 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -60 120 120" width="240" height="240">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -60 120 120" width="480" height="480">
 <defs>
-  <linearGradient id="t" x1="0%" y1="0%" x2="53%" y2="39%" spreadMethod="reflect">
-    <stop stop-color="#131a26"/><stop offset=".43" stop-color="#354153"/>
-    <stop offset=".76" stop-color="#718196"/><stop offset="1" stop-color="#222d3d"/>
+  <linearGradient id="t" x1="20%" y1="24%" x2="53%" y2="56%">
+    <stop stop-color="#121827"/><stop offset=".32" stop-color="#445369"/>
+    <stop offset=".54" stop-color="#8597ac"/><stop offset=".75" stop-color="#35445a"/>
+    <stop offset="1" stop-color="#0e1624"/>
   </linearGradient>
   <linearGradient id="ridge" x1="0%" y1="100%" x2="94%" y2="0%">
     <stop stop-color="#4d6176"/><stop offset=".55" stop-color="#bdcde0"/><stop offset="1" stop-color="#5a6980"/>
@@ -11,39 +12,32 @@
     <stop stop-color="#5a6982"/><stop offset=".68" stop-color="#1f2b3a"/><stop offset="1" stop-color="#080c13"/>
   </radialGradient>
   <g id="blade">
-    <path d="M-2 -12 Q3 -36 21 -44 Q27 -42 30 -39 Q10 -35 2 -12 Z" fill="url(#t)" stroke="#0a101d" stroke-width=".66"/>
-    <path d="M-1 -13 Q4 -35 21 -43 Q24 -42 29 -39" stroke="url(#ridge)" stroke-width=".72" fill="none"/>
-    <path d="M1 -14 Q11 -36 29 -39 Q13 -34 3 -13Z" fill="#121b28"/>
+    <path d="M-3 -11 Q1 -35 19 -45 Q26 -43 31 -38 Q11 -33 2 -11Z" fill="url(#t)" stroke="#09101b" stroke-width=".75"/>
+    <path d="M-2 -14 Q2 -34 19 -44.5 Q26 -42.5 30 -38" stroke="url(#ridge)" stroke-width=".84" fill="none"/>
+    <path d="M0 -13 Q10 -33 30 -38 Q12 -32 2 -12Z" fill="#0b1321" opacity=".8"/>
   </g>
 </defs>
 <circle r="59" fill="#0b1019"/><circle r="52" stroke="#435169" stroke-width="1.4" fill="#050b11"/>
-<use href="#blade" transform="rotate(0.00)"/>
-<use href="#blade" transform="rotate(13.33)"/>
-<use href="#blade" transform="rotate(26.67)"/>
-<use href="#blade" transform="rotate(40.00)"/>
-<use href="#blade" transform="rotate(53.33)"/>
-<use href="#blade" transform="rotate(66.67)"/>
-<use href="#blade" transform="rotate(80.00)"/>
-<use href="#blade" transform="rotate(93.33)"/>
-<use href="#blade" transform="rotate(106.67)"/>
-<use href="#blade" transform="rotate(120.00)"/>
-<use href="#blade" transform="rotate(133.33)"/>
-<use href="#blade" transform="rotate(146.67)"/>
-<use href="#blade" transform="rotate(160.00)"/>
-<use href="#blade" transform="rotate(173.33)"/>
-<use href="#blade" transform="rotate(186.67)"/>
-<use href="#blade" transform="rotate(200.00)"/>
-<use href="#blade" transform="rotate(213.33)"/>
-<use href="#blade" transform="rotate(226.67)"/>
-<use href="#blade" transform="rotate(240.00)"/>
-<use href="#blade" transform="rotate(253.33)"/>
-<use href="#blade" transform="rotate(266.67)"/>
-<use href="#blade" transform="rotate(280.00)"/>
-<use href="#blade" transform="rotate(293.33)"/>
-<use href="#blade" transform="rotate(306.67)"/>
-<use href="#blade" transform="rotate(320.00)"/>
-<use href="#blade" transform="rotate(333.33)"/>
-<use href="#blade" transform="rotate(346.67)"/>
+<use href="#blade" transform="rotate(0)"/>
+<use href="#blade" transform="rotate(18)"/>
+<use href="#blade" transform="rotate(36)"/>
+<use href="#blade" transform="rotate(54)"/>
+<use href="#blade" transform="rotate(72)"/>
+<use href="#blade" transform="rotate(90)"/>
+<use href="#blade" transform="rotate(108)"/>
+<use href="#blade" transform="rotate(126)"/>
+<use href="#blade" transform="rotate(144)"/>
+<use href="#blade" transform="rotate(162)"/>
+<use href="#blade" transform="rotate(180)"/>
+<use href="#blade" transform="rotate(198)"/>
+<use href="#blade" transform="rotate(216)"/>
+<use href="#blade" transform="rotate(234)"/>
+<use href="#blade" transform="rotate(252)"/>
+<use href="#blade" transform="rotate(270)"/>
+<use href="#blade" transform="rotate(288)"/>
+<use href="#blade" transform="rotate(306)"/>
+<use href="#blade" transform="rotate(324)"/>
+<use href="#blade" transform="rotate(342)"/>
 <circle r="14.8" fill="#0c111b" stroke="#54637b" stroke-width=".75"/>
 <circle r="12.4" fill="url(#core)" stroke="#8f9db2" stroke-width=".52"/>
 <circle r="6.8" fill="#0d131e" stroke="#273044" stroke-width="1.1"/>

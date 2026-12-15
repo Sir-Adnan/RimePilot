@@ -25,7 +25,9 @@ export component Airflow inherits Rectangle {
         private property <Wave> request: {w: round(w / 1phx), h: round(h / 1phx), phase: root.phase / 1deg, tone: root.tone};
         init => { Motion.wave = request; }
         changed request => { Motion.wave = request; }
-        source: Motion.texture.width > 0 ? Motion.texture :
+        // The GL handle stays constant. Track the published sample here as
+        // well so a phase-only redraw invalidates the rounded parent clip.
+        source: Motion.texture.width > 0 && Motion.wave.w > 0 ? Motion.texture :
             Motion.ribbon(request.w,request.h,request.phase,request.tone);
     }
     Rectangle {background: @linear-gradient(90deg,#101522,#101522e8 12%,#10152200 39%);}

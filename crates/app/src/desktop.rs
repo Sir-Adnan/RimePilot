@@ -241,37 +241,3 @@ fn rejects_broken_layouts_and_fits_detached_displays() {
     assert_eq!(fit(area, 1.25, Some(p), false), (PhysicalPosition::new(-1125, 40), PhysicalSize::new(1125, 750)));
     assert_eq!(fit(area, 1.25, None, true), (PhysicalPosition::new(-525, 630), PhysicalSize::new(505, 350)));
 }
-
-// Rendering intervals before presentation, only in the isolated benchmark.
-// Keep timings in memory during the run, then emit one line on teardown.
-pub fn measure_pacing() -> impl FnMut(slint::RenderingState) {
-    use slint::RenderingState;
-    use std::time::Instant;
-    let mut previous = None;
-    let mut intervals = Vec::<u32>::with_capacity(32768);
-    let mut start = None;
-    move |state| match state {
-        RenderingState::AfterRendering => {
-            let now = Instant::now();
-            let elapsed = now.duration_since(*start.get_or_insert(now));
-            if elapsed >= Duration::from_secs(2) && intervals.len() < 32768 {
-                if let Some(last) = previous.replace(now) {
-                    intervals.push(now.duration_since(last).as_micros() as u32);
-                }
-            }
-        }
-        RenderingState::RenderingTeardown if !intervals.is_empty() => {
-            intervals.sort_unstable();
-            let n = intervals.len();
-            eprintln!(
-                "interval_us {n} {} {} {} {} {}",
-                intervals[n / 2],
-                intervals[n * 95 / 100],
-                intervals[n * 99 / 100],
-                intervals[n - 1],
-                intervals.iter().map(|&v| u64::from(v)).sum::<u64>()
-            );
-        }
-        _ => (),
-    }
-}

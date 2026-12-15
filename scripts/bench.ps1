@@ -35,6 +35,39 @@ public static class RimeBench {
 "@
 }
 
+function Get-RimePacing([string]$Log) {
+    $stages = @{}
+    foreach ($stage in 'interval','render','between') {
+        $rows = [regex]::Matches($Log, "(?m)^$($stage)_us (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)\r?$")
+        if ($rows.Count -gt 1) {throw 'Multiple rendering contexts in timing sample.'}
+        if (!$rows.Count) {continue}
+        $g = $rows[0].Groups
+        $stages[$stage] = [ordered]@{
+            Count=[int]$g[1].Value; Median=[long]$g[2].Value; P95=[long]$g[3].Value
+            P99=[long]$g[4].Value; Max=[long]$g[5].Value; Total=[long]$g[6].Value
+        }
+    }
+    $times = $stages.interval
+    if (!$times) {return}
+    if ($times.Count -le 0 -or $times.Total -le 0) {throw 'Empty interval sample.'}
+    # 0.3.2 only emits intervals. Never report missing timing stages as zero.
+    if ($stages.render -or $stages.between -or $Log.Contains('variation_us ')) {
+        if ($stages.render.Count -ne $times.Count -or $stages.between.Count -ne $times.Count -or
+            $Log -notmatch '(?m)^variation_us (\d+) (\d+)\r?$') {throw 'Incomplete rendering probe.'}
+        $times.MedianAbsoluteDeviation = [long]$Matches[1]
+        $times.Above1p5Median = [int]$Matches[2]
+        $remainder = $times.Total - $stages.render.Total - $stages.between.Total
+        # Each pair of independently truncated microsecond values loses at most 1 us.
+        if ($remainder -lt 0 -or $remainder -gt $times.Count -or $times.Above1p5Median -gt $times.Count) {
+            throw 'Inconsistent rendering probe.'
+        }
+    }
+    [pscustomobject]@{
+        Interval=$times; Render=$stages.render; Between=$stages.between
+        Mean=[Math]::Round($times.Count * 1e6 / $times.Total,2)
+    }
+}
+
 function Get-RimeSample($process) {
     $records = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "Name LIKE 'rimepilot%'" -Property IDProcess,CreatingProcessID,WorkingSetPrivate,PercentProcessorTime,PrivateBytes,HandleCount
     $members = @{}
@@ -168,4 +201,29 @@ function Set-RimeMinimized($Window) {
     Start-Sleep -Milliseconds 350
     if (![RimeBench]::PostMessageW($Window,0x112,0xF020,0)) { throw 'Minimize request failed.' }
     Wait-RimeMinimizeState $Window $true
+}
+
+# Per-run percentiles stay separate from the pooled count of long intervals.
+# Pre-7.2 reports have no render stages or variation counters.
+function Get-RimeMotionSummary([object[]]$Runs) {
+    if (!$Runs.Count) { throw 'No renderer measurements.' }
+    $intervals = @($Runs | ForEach-Object { $_.IntervalMicroseconds })
+    $count = ($intervals | ForEach-Object { $_.Count } | Measure-Object -Sum).Sum
+    if (!$count) { throw 'No renderer intervals.' }
+    $detailed = @($Runs | Where-Object {
+        $null -ne $_.RenderMicroseconds -and $null -ne $_.IntervalMicroseconds.Above1p5Median
+    }).Count -eq $Runs.Count
+    [pscustomobject]@{
+        Folder=$Runs[0].Folder
+        Runs=$Runs.Count
+        MeanFramesPerSecond=[Math]::Round(($Runs.Mean | Measure-Object -Average).Average,2)
+        MeanP95ms=[Math]::Round(($intervals.P95 | Measure-Object -Average).Average / 1000,3)
+        MeanP99ms=[Math]::Round(($intervals.P99 | Measure-Object -Average).Average / 1000,3)
+        WorstGapMs=($intervals.Max | Measure-Object -Maximum).Maximum / 1000
+        MeanRenderP95ms=if ($detailed) { [Math]::Round(($Runs.RenderMicroseconds.P95 | Measure-Object -Average).Average / 1000,3) }
+        MeanMadUs=if ($detailed) { [Math]::Round(($intervals.MedianAbsoluteDeviation | Measure-Object -Average).Average,1) }
+        Frames=$count
+        Above1p5Median=if ($detailed) { ($intervals.Above1p5Median | Measure-Object -Sum).Sum }
+        LongIntervalPercent=if ($detailed) { [Math]::Round(100 * ($intervals.Above1p5Median | Measure-Object -Sum).Sum / $count,3) }
+    }
 }

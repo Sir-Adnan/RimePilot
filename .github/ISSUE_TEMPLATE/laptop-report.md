@@ -7,14 +7,20 @@ labels: laptop-support
 
 **Model** (sticker under the laptop, e.g. PT515-51):
 
-**BIOS version** (`msinfo32` > BIOS Version/Date):
+**BIOS revision** (optional, version only):
 
 **Windows version:**
 
 **Compatibility report**
-In Slint choose **System → Review report → Copy report**, or run `RimePilot.exe --inspect` normally. Copy the local JSON report, review it and remove any personal identifiers. Do not attach serial numbers.
+Open RimePilot normally or with `--inspect`. Choose **System → Review report → Copy report**. Paste the reviewed JSON here. Include the model code above when the profile is missing. Do not attach serial numbers, full system exports, settings, screenshots with identifying data or raw diagnostics.
 
-**What works / what doesn't**
+**What did System show?**
+- Model match and feature status:
+- ASUS interface and driver status, if applicable:
+- Windows monitoring and battery readings available:
+
+**Optional observations from normal use**
+Skip untested items. No administrator access, changes to hardware or extra software are needed to file this report.
 - Monitoring (temperatures, fan RPM, duty %):
 - Fan modes (Auto / Max / Custom) and the duty readout matching the slider:
 - Turbo / Balanced / Eco:

@@ -178,6 +178,85 @@ Run `test-motion.ps1 -Natural -Sweep -RequireGpuWave -Seconds 10` sequentially. 
 
 At 144 Hz the refresh interval is 6.94 ms. Both 6.5 runs reached about 144 renders/s on average. P95 still exceeded a single refresh period. GPU clocks and background activity can change these measurements.
 
+## Phase 7.2 · Smooth rendering
+
+The local comparison used an Acer PT515-51 on AC, Windows 26300, 12 logical processors, RTX 2080 Max-Q, 144 Hz, 125% scale, English, Pearl and FemtoVG. Both sides used the same Rust timing and input code. The baseline used the Slint files from `f66398e`. Each side had four 12-second replay runs with 13.02–13.06 seconds of measured intervals. A preliminary block contained a 5.63-second sample. The entire comparison was repeated with a minimum duration check.
+
+| UI | Renders/s | Render P95 | Interval P95 | Interval P99 | Mean median absolute deviation | Worst interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.3.2 with replay probe | 142.97 | 5.960 ms | 8.602 ms | 11.279 ms | 374 µs | 19.30 ms |
+| Phase 7.2 | 142.79 | 5.648 ms | 8.327 ms | 11.508 ms | 350 µs | 21.43 ms |
+
+Render P95 fell by 5.2% and interval P95 by 3.2%. P99 and the largest gap increased. Intervals above 1.5 times the individual run median occurred 113 times in 7,461 intervals before and 115 times in 7,446 after. Throughput was similar. These short tests show a smaller typical deviation with occasional longer stalls. They cannot establish a consistent 6.94 ms deadline or predict results at 165 Hz.
+
+Separate runs of the working build used the same desktop with the replay and timing probe disabled. The visible dashboard averaged 0.861% CPU, 1.613% on the busiest GPU engine and 65.16 MiB private working set over 30.10 s. Simulated coverage averaged 0.026% CPU and 64.56 MiB over 15.19 s. A tray-only host averaged 1.95 MiB over 15.22 s with CPU below counter resolution. An earlier covered run failed its window or process check and was excluded. The validation script now reports unexpected process membership, hiding and minimization separately.
+
+### Reproduce the comparison
+
+Use [compare-motion.ps1](../scripts/compare-motion.ps1) with two release binaries in separate build folders. Save a baseline before changing the code or place the unpacked 0.3.2 portable executable under `target/baseline/release/`. Keep its bundled notices with the executable. The default comparison uses two four-run blocks in opposite order (ABBA, BAAB), with no concurrent build. It requires the GL wave, distinct executable hashes, consistent power at the boundaries and at least the requested interval duration in every run.
+
+```powershell
+.\scripts\build.ps1 -BuildFolder native
+$report = .\scripts\compare-motion.ps1 -Baseline baseline -Candidate native -Seconds 12
+$report.Summary
+$report | ConvertTo-Json -Depth 7 | Set-Content target/comparison.json
+```
+
+For builds containing the 7.2 probe, add `-Replay` to the comparison or run `.\scripts\test-motion.ps1 -Replay -Natural -RequireGpuWave` for a single build. This runs the motion path in Slint logical coordinates on the default 1060 × 700 dashboard. A timer requests a move every 4 ms and uses elapsed time for the trajectory. The event loop determines actual delivery. The script requires both a wave phase change beyond the neutral position and an active chart cursor after warmup. No clicks are sent. The timer only exists with the explicit benchmark, inspection, timing and replay flags.
+
+Use the external Windows sweep to compare with unmodified 0.3.2. Windows can send leave events when the real pointer is outside the window, so the number of wave draws can vary even at the same message rate. Compare replay with replay and external sweeps with external sweeps.
+
+The summary averages the per-run rates and per-run P95 and P99 values with equal weight. Worst gap is the maximum over all runs. The pointer loop includes three extra seconds for startup. The [probe](../crates/app/src/pacing.rs) discards the first two seconds after the first frame. The actual interval total is recorded in microseconds. The probe stores up to 32,768 samples per series in memory and reports on teardown. Normal launches skip it.
+
+- **Interval** measures time between consecutive Slint `AfterRendering` calls. The new probe also reports the median absolute deviation and the number of intervals longer than 1.5 times the observed median. Gaps can include intentional idle time.
+- **Render** measures elapsed time from `BeforeRendering` to `AfterRendering`, including the wave pass and any driver waits in that span. It does not isolate GPU execution.
+- **Between** covers the previous `AfterRendering` to the next `BeforeRendering`. Presentation, scheduling, input and application work may all contribute. The two stage totals add up to the interval total within microsecond rounding. Their percentiles need to be read separately.
+
+The 0.3.2 executable supplies only the interval series. The script leaves missing stages empty. These measurements describe the dashboard renderer before presentation. Use a display capture or separate presentation trace to evaluate on-screen pacing.
+
+## Phase 8.5 · Motion and resources
+
+The local comparison used a PT515-51 on AC, Windows 26300, 12 logical processors, RTX 2080 Max-Q, 1920 × 1080 at 144 Hz, 125% scaling, Pearl, English, Smooth and FemtoVG with the GL wave. Each build ran four times in ABBA then BAAB order. The internal replay crossed the profile controls, thermal cards, plots and banner. No rate cap or lower resolution was introduced.
+
+| Build | Renders/s | Render P95 | Interval P95 | Interval P99 | MAD | Long intervals | Worst gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8.4 | 143.80 | 4.941 ms | 7.964 ms | 9.823 ms | 251.8 µs | 61 / 7,492 | 18.528 ms |
+| 8.5 | 143.98 | 2.579 ms | 7.949 ms | 10.188 ms | 221.8 µs | 64 / 7,514 | 19.434 ms |
+
+Render P95 fell by 47.8% with the new dashboard, including stable icon tints blended during profile transitions. The change in interval P95 was small. Interval P99 rose by 0.365 ms and the longest gap increased. This measures renderer callbacks before presentation. It does not establish a locked refresh rate, game FPS or behavior at 165 Hz.
+
+| Build and state | Time | CPU | Busiest GPU engine | Mean private working set | Peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8.5 open | 40.75 s | 0.511% | 1.292% | 66.19 MiB | 66.52 MiB |
+| 8.4 open | 40.50 s | 0.611% | 1.446% | 65.86 MiB | 66.13 MiB |
+| 8.5 simulated cover | 16.16 s | 0.024% | 0.000% | 51.28 MiB | 65.31 MiB |
+| 8.5 tray | 12.13 s | 0.000% | unavailable | 1.96 MiB | 1.96 MiB |
+
+These are single short runs of the host and its renderer where present. The open dashboard used 0.33 MiB more mean private working set than 8.4. During simulated cover the working set dropped by 19.86 MiB while commit dropped by only 0.68 MiB. Do not treat this as a repeatable reduction in allocations. Zero CPU or GPU can reflect counter precision. Live RPM, charge transitions, a real game and long-term memory behavior require separate runs.
+
+The local executable SHA-256 values were `6BE2AF76D4307B71151A8B0D7682B2E28D2931446829B4AC87B76BCDB06C3625` for 8.4 and `B5D35D09E3F1CBC33434F463FAC1EF34E70A15D98D4037607E8EC289580670BC` for 8.5.
+
+For a repeatable comparison use the same AC source, display mode, DPI, renderer and layout, with no build running. Test the final binaries in separate folders. Start with the dashboard in inspection mode and leave hardware access off.
+
+```powershell
+$report = .\scripts\compare-motion.ps1 -Baseline phase84 -Candidate phase85 -Blocks 2 -Replay -Seconds 12
+$report.Summary | Format-List
+$report | ConvertTo-Json -Depth 8 > target/phase85-results.json
+foreach ($build in 'phase85','phase84') {
+    .\scripts\validate.ps1 -BuildFolder $build -State Open -Motion Smooth -Seconds 40 -Raw
+}
+.\scripts\validate.ps1 -BuildFolder phase85 -State Covered -Motion Smooth -Seconds 16 -Raw
+.\scripts\validate.ps1 -BuildFolder phase85 -State Tray -Motion Smooth -Seconds 12 -Raw
+```
+
+Mean P95 and P99 average the per-run percentiles. MAD measures the median absolute deviation from the median interval per run. Long intervals exceed 1.5 times their own run's median. The reported percentage pools the counts across runs. Unknown stages on older builds remain empty.
+
+For an individual interaction, use the external sweep on the unmodified English layout at 1060 × 700 logical pixels. `Charts` visits CPU and memory. `Metrics` also crosses Battery Care. Other options are `Profiles`, `Thermals`, `Battery`, `Banner` and the default `All`. A stationary or intermittently obscured target can yield fewer frames. External pointer messages do not prove that the window accepted each input. Use the internal replay for build comparisons.
+
+```powershell
+.\scripts\test-motion.ps1 -BuildFolder phase85 -Natural -Sweep -SweepRegion Charts -Seconds 5
+```
+
 ## Repeat the automated checks
 
 Use PowerShell 7 from the repository root on an interactive Windows desktop. Close other test windows, keep the same scaling, power plan and background workload, and leave the pointer outside the dashboard. Record the device, driver, scale and build alongside results. Compare multiple runs before drawing performance conclusions.

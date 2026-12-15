@@ -1,7 +1,7 @@
 import { CardHeading } from "instruments.slint";
 import { PlotStroke, Motion, Ink, Label, Panel, Action, SectionTitle, Symbol, Spotlight } from "components.slint";
 
-export struct Trace { line: string, area: string, peak: int, mean: int, low: int, count: int, percentile: int, connected: bool, start: float, first: float, second: float }
+export struct Trace { line: string, area: string, peak: int, mean: int, early: int, recent: int, low: int, count: int, percentile: int, connected: bool, start: float, first: float, second: float }
 export struct Cursor { active: bool, pinned: bool, stamp: string, x: float, cpu: int, ram: int }
 
 component Series inherits Rectangle {
@@ -23,15 +23,15 @@ component Series inherits Rectangle {
         clip: root.u > 0;
         x: 0px; y: -4px; height: parent.height + 8px;
         width: parent.width * (1 - root.u * root.stride);
-        Path {
+        if !Motion.smooth: Path {
             x: 0px; y: 4px; width: root.width; height: root.height; viewbox-width: 1000; viewbox-height: root.maximum; fit: fill;
             commands: root.data.area;
-            fill: @linear-gradient(180deg, root.tone.with-alpha(0.24), root.tone.with-alpha(0.075) 62%, root.tone.with-alpha(0.002));
+            fill: @linear-gradient(180deg, root.tone.with-alpha(0.29), root.tone.with-alpha(0.10) 55%, root.tone.with-alpha(0.004));
         }
         if Motion.smooth: PlotStroke {
             x: -4px; y: 0px; width: root.width + 8px; height: root.height + 8px;
             settled: root.settled; plot-height: root.height; maximum: root.maximum;
-            commands: root.data.line; tone: root.tone;
+            commands: root.data.line; area: root.data.area; tone: root.tone;
         }
         if !Motion.smooth: Path {
             x: 0px; y: 4px; width: root.width; height: root.height; viewbox-width: 1000; viewbox-height: root.maximum; fit: fill;
@@ -103,27 +103,44 @@ component Legend inherits Rectangle {
     tap := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(); } }
 }
 
+// A timestamp can move through many samples in one sweep. Its clock
+// consists of three native primitives with no per-sample SVG/colorization.
+component TimeMark inherits Rectangle {
+    in property <color> tone;
+    width: 11px; height: self.width; border-radius: self.width/2;
+    border-color: tone; border-width: 1.25px;
+    Rectangle {width: 1.2px; height: 3.6px; y: 2.4px; background: root.tone; border-radius: 0.6px;}
+    Rectangle {height: 1.2px; width: 3.1px; x: 5px; background: root.tone; border-radius: 0.6px;}
+}
+
 // Pointer-transparent while scrubbing. Flip sides before reaching the edge.
 component Detail inherits Rectangle {
     in property <Cursor> sample;
     in property <bool> thermal;
     in property <bool> fa;
 
-    height: 34px; border-radius: 10px;
+    height: 36px; border-radius: 11px;
+    private property <bool> ready;
+    init => {ready=true;}
+    private property <float> reveal: ready ? 1 : 0;
+    animate reveal {duration:Motion.smooth ? 165ms : 0ms; easing:ease-out;}
+    opacity: 0.6 + reveal*0.4;
+    transform-scale: 0.97 + reveal*0.03;
     drop-shadow-color: #06091b29; drop-shadow-blur: 9px; drop-shadow-offset-y: 3px;
     background: @linear-gradient(100deg, Ink.panel.mix(Ink.gold, 0.89), Ink.panel);
     border-width: 1px; border-color: sample.pinned ? Ink.gold : Ink.edge;
-    Symbol {
-        x: 10px; width: 15px;
-        source: root.sample.pinned ? @image-url("../../assets/icons/Pin.svg") : @image-url("../../assets/icons/Pointer.svg");
-        tone: Ink.gold;
-    }
+    if !root.sample.pinned: TimeMark {x: 12px; tone: Ink.gold;}
+    if root.sample.pinned: Symbol {x: 10px; width: 15px; source:@image-url("../../assets/icons/Pin.svg"); tone:Ink.gold;}
     Label { x: 32px; text: root.sample.stamp; color: Ink.white; font-weight: 600; }
-    Rectangle { x: 94px; height: 16px; width: 1px; background: #625344; }
+    Rectangle { x: 94px; height: 16px; width: 1px; background: Ink.edge; }
     for value[i] in [sample.cpu, sample.ram]: Rectangle {
         x: 100px + i * self.width; width: (parent.width - (root.sample.pinned ? 132px : 104px)) / 2;
         HorizontalLayout {
             alignment: center; spacing: 6px;
+            Rectangle {
+                width: 6px;
+                Rectangle {width:6px; height:6px; border-radius:3px; background:i==0 ? Ink.gold : Ink.rose;}
+            }
             Label { text: i == 0 ? "CPU" : root.thermal ? "GPU" : "RAM"; font-size: 12px; color: i == 0 ? Ink.gold : Ink.rose; }
             Label { text: Ink.reading(value,root.thermal); color: Ink.white; font-size: 14px; font-weight: 600; }
         }
@@ -137,6 +154,7 @@ export component Chart inherits Panel {
     in property <Cursor> cursor;
     in property <int> span;
     in property <bool> large;
+    in-out property <bool> compare;
     callback zoom(int);
     function adjust(direction: int) {
         zoom(direction > 0 ? (span > 60 ? 60 : span > 24 ? 24 : 12)
@@ -209,13 +227,32 @@ export component Chart inherits Panel {
             hit => {root.zoom(seconds);}
         }
     }
+    if root.large: Action {
+        width: min(164px,parent.width - 2*root.inset - 510px); height: 32px; y: 14px;
+        primary: root.compare; filled: root.compare;
+        label: root.fa ? "مقایسهٔ دو نیمه" : "Compare halves";
+        with-icon: self.width > 145px; glyph: @image-url("../../assets/icons/Analyze.svg");
+        hit => {root.compare = !root.compare;}
+    }
     plot := Rectangle {
         x: 57px; width: parent.width - 84px; y: root.short ? 49px : 59px; height: parent.height - self.y - (root.large ? 144px : root.short ? 52px : 72px);
+        if root.large: Rectangle {
+            if root.compare: Rectangle {
+                width: parent.width / 2; x: self.width;
+                background: @linear-gradient(180deg, Ink.gold.with-alpha(0.085), Ink.gold.with-alpha(0.015));
+                Rectangle {x: 0px; width: 1phx; background: Ink.gold.with-alpha(0.55);}
+            }
+            for j in 3: Rectangle {
+                x: parent.width * (j+1)/4; width: 1phx;
+                background: @linear-gradient(180deg,Ink.edge.with-alpha(0.08),Ink.edge.with-alpha(0.52),Ink.edge.with-alpha(0.08));
+            }
+        }
         for i in (root.thermal ? 6 : 5): Rectangle {
             height: 1phx; background: Ink.edge.with-alpha(0.63); y: i * parent.height * 25 / root.maximum;
             Label {
                 x: -50px; width: 39px; height: 18px; horizontal-alignment: right;
-                visible: plot.height > 82px || i == 0 || i * 25 == root.maximum; font-size: 11px; text: (root.maximum - i * 25) + (root.thermal ? "°" : "%");
+                visible: root.large || plot.height > 82px || i == 0 || i * 25 == root.maximum;
+                font-size: root.large ? 12px : 11px; text: (root.maximum - i * 25) + (root.thermal ? "°" : "%");
             }
         }
         for i in 5: Label {
@@ -230,7 +267,7 @@ export component Chart inherits Panel {
             background: @linear-gradient(90deg, transparent, Ink.gold.with-alpha(0.08), transparent);
             Rectangle {
                 width: 1.2px;
-                background: @linear-gradient(180deg, Ink.gold, #fff0d4ad 56%, Ink.gold.with-alpha(0.38));
+                background: @linear-gradient(180deg, Ink.gold, Ink.gold.with-alpha(0.38) 52%, Ink.rose);
             }
             Rectangle { width: 6px; height: self.width; y: -3px; border-radius: 3px; background: Ink.gold; }
         }
@@ -286,7 +323,7 @@ export component Chart inherits Panel {
         }
     }
     if root.cursor.active: Detail {
-        width: root.cursor.pinned ? 304px : 276px;
+        width: root.cursor.pinned ? 330px : 302px;
         private property <length> anchor: plot.x + root.selection * plot.width;
         x: clamp(anchor + self.width + 16px < root.width ? anchor + 14px : anchor - self.width - 14px,
                  8px,root.width - self.width - 8px);
@@ -308,16 +345,21 @@ export component Chart inherits Panel {
             background: tint.with-alpha(0.055); border-radius: 11px;
             for k in 4: Rectangle {
                 private property <Trace> stats: parent.line;
+                private property <int> delta: stats.recent - stats.early;
                 width: parent.width / 4; x: (root.fa ? 3-k : k) * self.width;
                 Label {
                     height: 21px; y: 6px; font-size: 11px;
                     text: k == 0 ? (i == 0 ? "CPU" : root.thermal ? "GPU" : "RAM") :
+                        root.compare ? (root.fa ? ["","نیمهٔ اول","نیمهٔ دوم","تغییر"] : ["","First avg","Last avg","Change"])[k] :
                         k == 1 ? (root.fa ? "کمینه" : "Minimum") : k == 2 ? "P95" : root.fa ? "نمونه" : "Samples";
                 }
                 Label {
                     y: 25px; height: 24px; color: k == 0 ? (i == 0 ? Ink.gold : Ink.rose) : Ink.white;
                     font-size: 16px; font-weight: 600; font-family: Ink.typeface;
-                    text: k == 3 ? "" + parent.stats.count :
+                    text: root.compare && k == 3 ? (parent.stats.early < 0 || parent.stats.recent < 0 ? "—" :
+                        "\u{200e}" + (parent.delta > 0 ? "+" : "") + parent.delta + (root.thermal ? "°C" : " pp")) :
+                        root.compare && k > 0 ? Ink.reading(k == 1 ? parent.stats.early : parent.stats.recent,root.thermal) :
+                        k == 3 ? "" + parent.stats.count :
                         Ink.reading(k == 0 ? (i == 0 ? root.latest-cpu : root.latest-ram) :
                             k == 1 ? parent.stats.low : parent.stats.percentile,root.thermal);
                 }
@@ -347,6 +389,7 @@ export component MiniChart inherits Panel {
     in property <bool> fa;
     in property <Trace> trace;
     in property <bool> memory;
+    in property <bool> history-label;
     in property <int> latest;
     in property <string> caption;
     in property <Cursor> cursor;
@@ -380,26 +423,31 @@ export component MiniChart inherits Panel {
     }
     Rectangle {
         width: parent.width - 2 * root.inset;
-        CardHeading {
-            y: root.inset; fa: root.fa; tone: root.tone;
-            title: root.memory ? (root.fa ? "حافظه" : "Memory") : (root.fa ? "مصرف پردازنده" : "CPU load");
-            icon: root.memory ? @image-url("../../assets/icons/Memory.svg") : @image-url("../../assets/icons/Cpu.svg");
-        }
-        Label {
-            y: root.inset; height: 31px; width: parent.width; horizontal-alignment: root.fa ? left : right;
-            text: root.cursor.active ? root.cursor.stamp : root.extent + " s"; font-size: 12px;
-            color: root.cursor.active ? root.tone : Ink.dim;
-        }
-        Label {
-            y: root.inset + (root.height < 167px ? 25px : 31px); height: 45px; font-weight: 600; font-size: 29px;
-            font-family: Ink.typeface; text: Ink.reading(root.value,false); color: Ink.white; letter-spacing: -0.75px;
-            horizontal-alignment: root.fa ? right : left; width: parent.width;
-        }
-        Label {
-            y: root.inset + (root.height < 167px ? 30px : 36px); height: 42px; x: root.fa ? 0px : 86px; width: parent.width - 86px;
-            horizontal-alignment: root.fa ? right : left;
-            text: root.cursor.active ? (root.fa ? "اوج  " : "Peak  ") + Ink.reading(root.trace.peak,false) : root.caption;
-            font-size: 12px;
+        // Cache the fixed-size text block separately from the animated plot.
+        Rectangle {
+            height: root.inset + (root.height < 167px ? 74px : 83px); y: 0px;
+            cache-rendering-hint: Motion.smooth && !root.cursor.active;
+            CardHeading {
+                y: root.inset; fa: root.fa; tone: root.tone;
+                title: root.memory ? (root.fa ? "حافظه" : "Memory") : root.history-label ? (root.fa ? "روند پردازنده" : "CPU history") : (root.fa ? "مصرف پردازنده" : "CPU load");
+                icon: root.memory ? @image-url("../../assets/icons/Memory.svg") : @image-url("../../assets/icons/Cpu.svg");
+            }
+            Label {
+                y: root.inset; height: 31px; width: parent.width; horizontal-alignment: root.fa ? left : right;
+                text: root.cursor.active ? (root.cursor.pinned ? (root.fa ? "ثابت" : "Pinned") : (root.fa ? "نمونه" : "Sample")) : root.extent + " s"; font-size: 12px;
+                color: root.cursor.active ? root.tone : Ink.dim;
+            }
+            Label {
+                y: root.inset + (root.height < 167px ? 25px : 31px); height: 45px; font-weight: 600; font-size: 29px;
+                font-family: Ink.typeface; text: Ink.reading(root.value,false); color: Ink.white; letter-spacing: -0.75px;
+                horizontal-alignment: root.fa ? right : left; width: parent.width;
+            }
+            Label {
+                y: root.inset + (root.height < 167px ? 30px : 36px); height: 42px; x: root.fa ? (root.cursor.pinned ? 30px : 0px) : 86px; width: parent.width - (root.cursor.pinned ? 116px : 86px);
+                horizontal-alignment: root.fa ? right : left;
+                text: root.cursor.active ? (root.fa ? "اوج  " : "Peak  ") + Ink.reading(root.trace.peak,false) : root.caption;
+                font-size: 12px;
+            }
         }
         if root.cursor.pinned: Action {
             y: root.inset + 40px; width: 28px; height: 32px; x: root.fa ? 0 : parent.width - self.width;
@@ -425,6 +473,20 @@ export component MiniChart inherits Panel {
                     value: root.value; tone: root.tone; data: root.trace; maximum: 100;
                     glide: root.glide; stride: root.stride; fraction: root.selection; inspecting: root.cursor.active;
                 }
+            }
+            // The marker snaps to a measured point. Anchor its time on
+            // the opposite side, clear of the trace and both card edges.
+            Rectangle {
+                visible: root.cursor.active;
+                width: 89px; height: 23px; border-radius: 7px;
+                private property <length> anchor: parent.width * root.selection;
+                x: clamp(root.selection > 0.5 ? anchor - self.width - 11px : anchor + 11px,0px,parent.width - self.width);
+                y: root.value >= 55 ? parent.height - self.height : 0px;
+                background: Ink.panel.mix(root.tone,0.93);
+                border-width: 1px; border-color: root.tone.with-alpha(root.cursor.pinned ? 0.67 : 0.32);
+                TimeMark {x: 8px; visible: !root.cursor.pinned; tone: root.tone;}
+                if root.cursor.pinned: Symbol { x: 7px; width: 13px; tone: root.tone; source: @image-url("../../assets/icons/Pin.svg"); }
+                Label {x: 24px; width:61px; text:root.cursor.stamp; font-size:12px; font-family:Ink.typeface; font-weight:600; color:Ink.white;}
             }
             keys := FocusScope {
                 key-pressed(e) => {

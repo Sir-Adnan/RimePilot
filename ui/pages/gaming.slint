@@ -1,4 +1,4 @@
-import { Ink, Label, Action, Symbol, Motion } from "../components/components.slint";
+import { Ink, Label, Action, Symbol, Motion, Spotlight } from "../components/components.slint";
 
 export struct GameRule { name: string, eco: bool }
 export global Gaming {
@@ -8,13 +8,155 @@ export global Gaming {
     in property <bool> local;
     in property <bool> damaged;
     in property <bool> keys;
-    in property <bool> applied;
+    in property <bool> battery;
+    in property <int> threshold;
+    in property <int> peak: -1;
+    in property <string> reason;
+    in property <int> pause-reason;
+    callback configure(bool,int);
     in property <string> portable;
     callback edit(int,string,bool) -> bool;
     callback switch-mode(int);
     callback toggle-keys();
     callback result(int,int);
     callback shortcut(int,int);
+}
+
+component SmartHeader inherits Rectangle {
+    in property <bool> fa;
+    in property <bool> busy;
+    in property <bool> live;
+    in property <string> profile;
+    in property <bool> found;
+    private property <bool> ready: Gaming.rules.length > 0 || Gaming.battery;
+    private property <bool> decided: Gaming.reason != "" && Gaming.reason != "standby";
+    private property <bool> limited: Gaming.reason == "thermal";
+    private property <color> glow: limited ? #ffb585 : Gaming.mode > 0 ? #70e7c2 : #98caff;
+    animate glow { duration: Motion.glide; }
+    private property <string> result: Gaming.reason == "balanced" ? (fa ? "متعادل" : "Balanced") : (fa ? "اقتصادی" : "Eco");
+    private property <string> message:
+        Gaming.damaged ? (fa ? "فایل قوانین نامعتبر است" : "Rules file damaged · Editing locked") :
+        Gaming.pause-reason == 1 ? (fa ? "انتخاب دستی فعال است. برای ادامه، اعمال خودکار را بزنید." : "Manual control · Select Auto-apply to resume.") :
+        Gaming.pause-reason == 2 ? (fa ? "تغییر خودکار متوقف شد. خطای کنترل را بررسی کنید." : "Paused · Check the control error before resuming.") :
+        Gaming.matched == -2 ? (fa ? "بررسی بازی‌ها ناموفق بود، تلاش دوباره…" : "Game scan unavailable · Retrying…") :
+        Gaming.mode == 0 ? (!ready ? (fa ? "یک بازی اضافه کنید یا حالت اقتصادی روی باتری را روشن کنید." : "Add a game or enable battery Eco to start.") :
+            (fa ? "ابتدا در پیش‌نمایش، قوانین را بدون تغییر تنظیمات بررسی کنید." : "Try Preview to check your rules without making changes.")) :
+        limited ? (fa ? "دمای بالا · محدودیت توان اقتصادی با منحنی فن متعادل" : "Sustained heat · Eco power with Balanced fans") :
+        Gaming.reason == "reconnecting" ? (fa ? "در انتظار پنج ثانیه برق پایدار" : "Waiting for 5 seconds of stable AC power") :
+        Gaming.reason == "power" ? (fa ? "روی باتری، شارژ کم یا برق نامشخص" : "Battery power, low charge or AC unavailable") :
+        found ? Gaming.rules[Gaming.matched].name + (fa ? "   ·   قانون بازی" : "   ·   Game rule") :
+        Gaming.battery ? (fa ? "برق پایدار است. پروفایل فعلی حفظ می‌شود." : "AC available · Keeping your usual profile") :
+        (fa ? "در انتظار اجرای بازی…" : "Waiting for a matching game…");
+    height: 154px;
+    background: @linear-gradient(root.fa ? 248deg : 112deg, #101828, #17253a 61%, root.glow.mix(#101828,0.21));
+    clip: true; border-radius: 16px;
+    hover := TouchArea {}
+    Spotlight {active: hover.has-hover; px:hover.mouse-x; py:hover.mouse-y; corner:0px; tone:root.glow;}
+    Rectangle {
+        width: 220px; height: self.width; y: -59px; x: root.fa ? -53px : parent.width - self.width + 53px;
+        background: @radial-gradient(circle,root.glow.with-alpha(0.14),root.glow.with-alpha(0) 69%);
+        private property <float> lift: hover.has-hover && Motion.smooth ? 1 : 0;
+        animate lift {duration:Motion.glide; easing:ease-out;}
+        transform-scale: 1 + lift*0.06;
+        for n in [68,94,126,166,212]: Rectangle {
+            width: n * 1px; height: self.width; border-radius: self.width/2; border-width: 1phx;
+            border-color: root.glow.with-alpha(0.22 - n/1500);
+        }
+        Rectangle {
+            width: 68px; height: self.width;
+            transform-rotation: (Gaming.mode * 115deg) + (root.limited ? 60deg : 0deg);
+            animate transform-rotation {duration:Motion.smooth ? 510ms : 0ms; easing: cubic-bezier(0.19,0.83,0.26,1);}
+            Rectangle {width:6px; height:6px; border-radius:3px; x:9px; y:5px; background:root.glow;}
+        }
+        Rectangle {
+            width: 52px; height: self.width; border-radius: 26px; background: root.glow.with-alpha(0.115);
+            Symbol { width: 26px; tone: root.glow;
+                source: root.limited ? @image-url("../../assets/icons/Thermal.svg") :
+                    Gaming.reason == "power" ? @image-url("../../assets/icons/Battery.svg") :
+                    root.found ? @image-url("../../assets/icons/Game.svg") : @image-url("../../assets/icons/Auto.svg"); }
+        }
+    }
+    Rectangle {
+        width: parent.width - 126px; x: root.fa ? 108px : 18px; height: 100px; y:0;
+        Label { y: 10px; height: 20px; width:parent.width; color:root.glow; font-size:12px;
+            horizontal-alignment:root.fa ? right : left; font-weight:600; letter-spacing: root.fa ? 0px : 1.4px;
+            text: root.fa ? "پروفایل هوشمند ۲" : "SMART PROFILES   /   2.0"; }
+        Label { y: 30px; height: 29px; width:parent.width; color:#f8fbff; font-size:21px;
+            horizontal-alignment:root.fa ? right : left; font-family:Ink.heading(root.fa); font-weight:600;
+            text: Gaming.mode == 0 ? (root.fa ? "انتخاب خودکار پروفایل" : "Automatic switching") :
+                (Gaming.mode == 1 ? (root.fa ? "پیش‌نمایش" : "Preview") : (root.fa ? "فعال" : "Auto-apply")) +
+                (root.decided ? "   ·   " + root.result : ""); }
+        Label { y: 59px; height: 39px; width:parent.width; color:#c3d3e6; font-size:13px;
+            horizontal-alignment:root.fa ? right : left; wrap:word-wrap; text:root.message; }
+    }
+    Rectangle {
+        height: 37px; width: parent.width - 28px; y: 103px; background: #070e1caa; border-radius: 11px;
+        Rectangle {
+            width: (parent.width - 6px) / 3; height: 31px;
+            x: 3px + (root.fa ? 2 - Gaming.mode : Gaming.mode)*self.width;
+            animate x {duration: Motion.glide; easing: cubic-bezier(0.19,0.83,0.26,1);}
+            background: root.glow.with-alpha(0.16); border-color:root.glow.with-alpha(0.28); border-width:1phx; border-radius: 9px;
+        }
+        for name[i] in [root.fa ? "خاموش" : "Off", root.fa ? "پیش‌نمایش" : "Preview", root.fa ? "اعمال خودکار" : "Auto-apply"]: Action {
+            width: (parent.width - 6px) / 3; height: 31px; x: 3px + (root.fa ? 2 - i : i) * self.width;
+            description: name; custom-content:true; background: self.hovered ? #ffffff0f : transparent;
+            Label { text:name; font-weight:600; color: Gaming.mode == i ? root.glow : #d1ddee; }
+            available: !root.busy && (i == 0 || (root.ready && (i == 1 || (root.live && root.profile != "turbo"))));
+            hit => { Gaming.switch-mode(i); }
+        }
+    }
+}
+
+component PolicyRow inherits Rectangle {
+    in property <bool> fa;
+    in property <bool> heat;
+    in property <bool> editable;
+    private property <bool> enabled: heat ? Gaming.threshold > 0 : Gaming.battery;
+    private property <string> off: fa ? "خاموش" : "Off";
+    private property <color> tone: heat ? Ink.rose : Ink.sage;
+    height: 71px;
+    Rectangle {
+        width: 34px; height: self.width; border-radius:11px; x: root.fa ? parent.width - self.width - 11px : 11px;
+        background: root.tone.with-alpha(0.11);
+        Symbol {width:19px; tone:root.tone; source: root.heat ? @image-url("../../assets/icons/Thermal.svg") : @image-url("../../assets/icons/Battery.svg");}
+    }
+    Rectangle {
+        x: root.fa ? 186px : 55px; width: parent.width - 241px;
+        Label {width: parent.width; height: 21px; y:7px; color:Ink.white; font-weight:600; font-size:14px;
+            horizontal-alignment:root.fa ? right : left;
+            text: root.heat ? (root.fa ? "کنترل دمای بازی" : "Thermal guard") + (Gaming.peak > 0 ? "   ·   " + Gaming.peak + "°C" : "") :
+                (root.fa ? "اقتصادی روی باتری" : "Battery Eco"); }
+        Label {width: parent.width; height: 36px; y:27px; wrap:word-wrap; font-size:12px; color:Ink.soft;
+            horizontal-alignment:root.fa ? right : left;
+            text: !root.heat ? (root.fa ? "حتی خارج از بازی، با قطع برق به اقتصادی برو." : "Switch to Eco even when no game is running.") :
+                !root.enabled ? (root.fa ? "کاهش توان هنگام گرمای مداوم در بازی متعادل" : "Reduce power in Balanced games after sustained heat.") :
+                Gaming.mode > 0 && Gaming.matched >= 0 && Gaming.matched < Gaming.rules.length && !Gaming.rules[Gaming.matched].eco && Gaming.peak < 0 ? (root.fa ? "در انتظار دمای پردازنده و گرافیک" : "Waiting for CPU and GPU sensor readings") :
+                (root.fa ? "۳ نمونه داغ، بازگشت پس از ۱۰ نمونه تا " : "3 hot samples · Resume after 10 at or below ") + (Gaming.threshold - 8) + "°C"; }
+    }
+    Rectangle {
+        width: 164px; height: 33px; border-radius: 10px; x: root.fa ? 11px : parent.width - self.width - 11px;
+        background: Ink.canvas;
+        private property <length> slot: (self.width - 4px) / (root.heat ? 3 : 2);
+        private property <int> active: !root.enabled ? 0 : root.heat && Gaming.threshold == 90 ? 2 : 1;
+        Rectangle {
+            width:parent.slot; height:29px; border-radius:8px;
+            x: 2px + (root.fa ? (root.heat ? 2 : 1) - parent.active : parent.active) * self.width;
+            background: root.enabled ? root.tone.with-alpha(0.14) : Ink.panel;
+            animate x {duration:Motion.glide; easing:ease-out;}
+            animate background {duration:Motion.fast;}
+        }
+        for name[i] in [root.off,root.heat ? "85°" : root.fa ? "روشن" : "On","90°"]: Action {
+            visible: root.heat || i < 2;
+            x: 2px + (root.fa ? (root.heat ? 2 : 1) - i : i) * self.width; width: parent.slot; height:29px;
+            custom-content:true; description: name; available:root.editable;
+            opacity: root.editable || self.selected ? 1 : 0.65;
+            background: self.hovered ? root.tone.with-alpha(0.07) : transparent;
+            private property <bool> selected: parent.active == i;
+            Label {text:name; font-weight:600; color:parent.selected ? (root.enabled ? root.tone : Ink.white) : Ink.soft;}
+            hit => {if root.heat {Gaming.configure(Gaming.battery,i == 0 ? 0 : i == 1 ? 85 : 90);}
+                else {Gaming.configure(i == 1,Gaming.threshold);}}
+        }
+    }
 }
 
 export component GamePanel inherits Rectangle {
@@ -28,57 +170,24 @@ export component GamePanel inherits Rectangle {
     private property <bool> found: Gaming.matched >= 0 && Gaming.matched < Gaming.rules.length;
     private property <string> balanced: fa ? "متعادل" : "Balanced";
     private property <string> economy: fa ? "اقتصادی" : "Eco";
-    private property <length> base: 213px + Gaming.rules.length * 38px;
+    private property <length> base: 405px + Gaming.rules.length * 38px;
     height: base + 92px + (exchange ? 89px : 0px);
+    SmartHeader { y:0; fa:root.fa; live:root.live; busy:root.busy; profile:root.profile; found:root.found; }
     Rectangle {
-        height: 139px; y: 0; border-radius: 14px; border-width: 1px; border-color: Ink.edge;
-        background: @linear-gradient(130deg, Ink.gold.with-alpha(0.105), Ink.rose.with-alpha(0.046));
-        Rectangle {
-            height: 24px; width: 54px; y: 13px;
-            visible: parent.width > 407px; x: root.fa ? 16px : parent.width - self.width - 16px;
-            border-radius: 12px; background: (root.found ? Ink.sage : Ink.dim).with-alpha(0.10);
-            Symbol {width: 14px; x: 9px; source: @image-url("../../assets/icons/Game.svg"); tone: root.found ? Ink.sage : Ink.dim;}
-            Label {x: 28px; width: 22px; color: Ink.soft; font-weight: 600; text: Gaming.rules.length; }
-        }
-        Rectangle {
-            width: parent.width - 30px;
-            Symbol { width: 19px; y: 16px; x: root.fa ? parent.width - self.width : 0; source: @image-url("../../assets/icons/Game.svg"); tone: Ink.gold; }
-            Label {
-                y: 11px; height: 26px; width: parent.width - 27px; x: root.fa ? 0px : 27px;
-                horizontal-alignment: root.fa ? right : left; color: Ink.white; font-weight: 600; font-size: 16px;
-                text: root.fa ? "تشخیص بازی و پروفایل هوشمند" : "Game detection & smart profiles";
-            }
-            Label {
-                width: parent.width; height: 44px; y: 40px; wrap: word-wrap;
-                horizontal-alignment: root.fa ? right : left; color: root.found ? Ink.sage : Ink.soft;
-                text: Gaming.damaged ? (root.fa ? "فایل قوانین نامعتبر است" : "Invalid rules file · Editing locked") :
-                    Gaming.matched == -2 ? (root.fa ? "خطای بررسی برنامه‌ها" : "Scan unavailable · Retrying") :
-                    root.found ? Gaming.rules[Gaming.matched].name + "   ·   " +
-                    (Gaming.applied ? (root.fa ? "فعال" : "Active") : (root.fa ? "پیشنهاد" : "Suggested")) + "   ·   " +
-                    ((Gaming.applied ? root.profile == "eco" : Gaming.rules[Gaming.matched].eco) ? root.economy : root.balanced) :
-                    Gaming.mode > 0 ? (root.fa ? "در انتظار اجرای بازی…" : "Waiting for a matching game…") :
-                    (root.fa ? "نام فایل بازی را اضافه کنید. تغییر خودکار به کنترل نیاز دارد و روی باتری اقتصادی است." :
-                    "Add a game executable. Auto-apply needs control and uses Eco on battery.");
-            }
-            Rectangle {
-                height: 36px; y: 89px; background: Ink.panel; border-radius: 10px;
-                Rectangle {
-                    width: (parent.width - 4px) / 3; height: 32px;
-                    x: 2px + (root.fa ? 2 - Gaming.mode : Gaming.mode)*self.width;
-                    animate x {duration: Motion.glide; easing: cubic-bezier(0.19,0.83,0.26,1);}
-                    background: Ink.tint; border-radius: 9px;
-                }
-                for name[i] in [root.fa ? "خاموش" : "Off", root.fa ? "پیش‌نمایش" : "Preview", root.fa ? "اعمال خودکار" : "Auto-apply"]: Action {
-                    width: (parent.width - 4px) / 3; height: 32px; x: 2px + (root.fa ? 2 - i : i) * self.width;
-                    label: name; primary: Gaming.mode == i; background: self.hovered ? Ink.gold.with-alpha(0.06) : transparent;
-                    available: !root.busy && (i == 0 || (Gaming.rules.length > 0 && (i == 1 || (root.live && root.profile != "turbo"))));
-                    hit => { Gaming.switch-mode(i); }
-                }
-            }
-        }
+        y: 165px; height: 142px; border-radius: 14px; border-width:1px; border-color:Ink.edge;
+        PolicyRow {y:0; fa:root.fa; editable:root.editable;}
+        Rectangle {height:1phx; width:parent.width - 26px; background:Ink.edge;}
+        PolicyRow {y:71px; fa:root.fa; editable:root.editable; heat:true;}
     }
     Rectangle {
-        y: 153px; height: 35px;
+        y:313px; height:30px;
+        Symbol {x:root.fa ? parent.width - self.width : 0px; width:18px; tone:Ink.gold; source:@image-url("../../assets/icons/Game.svg");}
+        Label {width:parent.width - 26px; x:root.fa ? 0px : 26px; color:Ink.white; font-weight:600; font-size:14px;
+            horizontal-alignment:root.fa ? right : left;
+            text:root.fa ? "قوانین بازی   ·   " + Gaming.rules.length + " از ۳۲" : "Game rules   ·   " + Gaming.rules.length + " / 32"; }
+    }
+    Rectangle {
+        y: 345px; height: 35px;
         Rectangle {
             width: parent.width - 226px; x: root.fa ? 226px : 0px; background: Ink.canvas;
             border-width: 1px; border-radius: 8px; border-color: exe.has-focus ? Ink.gold : Ink.edge;
@@ -104,10 +213,14 @@ export component GamePanel inherits Rectangle {
         }
     }
     for rule[i] in Gaming.rules: Rectangle {
-        height: 36px; y: 199px + 38px * i; border-radius: 8px;
+        height: 36px; y: 391px + 38px * i; border-radius: 8px;
         background: Gaming.matched == i ? Ink.sage.with-alpha(0.1) : transparent;
         Label { width: parent.width - 190px; x: root.fa ? 185px : 5px; text: rule.name; color: Ink.soft; horizontal-alignment: root.fa ? right : left; }
-        Label { width: 90px; x: root.fa ? 79px : parent.width - 169px; text: rule.eco ? root.economy : root.balanced; color: Ink.gold; }
+        Action {
+            height:30px; width: 90px; x: root.fa ? 79px : parent.width - 169px; label: rule.eco ? root.economy : root.balanced;
+            primary:true; available:root.editable; description:root.fa ? "تغییر پروفایل بازی" : "Switch game profile";
+            hit => { Gaming.edit(i,"toggle",false); }
+        }
         Action {
             width: 76px; x: root.fa ? 0px : parent.width - self.width; height: 30px;
             label: root.fa ? "حذف" : "Remove"; available: root.editable;
@@ -117,7 +230,7 @@ export component GamePanel inherits Rectangle {
     Label {
         height: 30px; y: root.base - 15px; width: parent.width - 128px; x: root.fa ? 128px : 0;
         horizontal-alignment: root.fa ? right : left; font-size: 12px;
-        text: !root.editable ? (root.fa ? "برای ویرایش تشخیص را خاموش کنید" : "Turn detection off to edit") :
+        text: !root.editable ? (root.fa ? "برای ویرایش، خاموش را بزنید" : "Select Off to edit") :
             Gaming.local ? (root.fa ? "پیش‌نمایش موقت" : "Session preview only") : (root.fa ? "ذخیرهٔ قوانین روی این دستگاه" : "Rules saved on this device");
     }
     Action {

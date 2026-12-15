@@ -103,20 +103,32 @@ impl Default for Sensors {
         }
     }
 }
+/// Vendor samples only. Keep the Windows display fallback out of hardware validation.
+pub(crate) fn vendor_values(packet: &Value) -> [Option<u16>; 6] {
+    std::array::from_fn(|i| {
+        packet["samples"][i].as_u64().and_then(|v| u16::try_from(v).ok()).filter(|v| {
+            if i < 3 {
+                VALID_TEMP_C.contains(v)
+            } else {
+                *v <= MAX_FAN_RPM
+            }
+        })
+    })
+}
+
 impl Sensors {
+    /// Complete Acer readings only, without the display-only Windows GPU fallback.
+    pub fn pair(&self) -> Option<[u16; 2]> {
+        Some([self.acer[0].try_into().ok()?, self.acer[1].try_into().ok()?])
+    }
+
     // Keep at most one worker even if the driver is still answering a pre-sleep query.
     pub fn invalidate(&mut self, ui: &Dashboard) {
         *self = Self { tx: self.tx.take(), pending: self.pending, discard_pending: self.pending, ..Self::default() };
         self.display(ui);
     }
     pub fn packet(&mut self, ui: &Dashboard, packet: &Value) {
-        self.acer = std::array::from_fn(|i| {
-            packet["samples"][i]
-                .as_u64()
-                .and_then(|v| u16::try_from(v).ok())
-                .filter(|v| if i < 3 { VALID_TEMP_C.contains(v) } else { *v <= MAX_FAN_RPM })
-                .map_or(-1, i32::from)
-        });
+        self.acer = vendor_values(packet).map(|v| v.map_or(-1, i32::from));
         self.duty = std::array::from_fn(|i| packet["duty"][i].as_u64().filter(|n| *n <= 100).map_or(-1, |v| v as i32));
         self.source = Some(Instant::now());
         if self.acer[1] >= 0 {

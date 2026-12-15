@@ -1,6 +1,6 @@
 //! Session transport, helper launch and non-blocking client.
 mod pipe;
-pub use pipe::{connect, elevated, receive, send, FrameChannel};
+pub use pipe::{connect, elevated, receive, send, BatteryRequest, FrameChannel};
 use serde_json::{json, Value};
 use std::{
     io,
@@ -49,6 +49,14 @@ pub fn session_notice(reason: &str, fa: bool) -> Option<&'static str> {
         "recovery-stopped" => (
             "Device error · Control stopped after cleanup. Check temperatures.",
             "خطای دستگاه · کنترل پس از بازیابی متوقف شد. دما را بررسی کنید.",
+        ),
+        "fan-unconfirmed" => (
+            "Fan mode not confirmed · Returned to Auto. Check all three fans.",
+            "حالت فن تأیید نشد · بازگشت به خودکار انجام شد. هر سه فن را بررسی کنید.",
+        ),
+        "turbo-unconfirmed" => (
+            "Turbo state not confirmed · Control ended after cleanup.",
+            "وضعیت توربو تأیید نشد · کنترل پس از بازیابی پایان یافت.",
         ),
         "recovery-pending" => (
             "Recovery incomplete · Check fans and power settings before retrying",

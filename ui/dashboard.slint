@@ -7,6 +7,8 @@ import { StatusReceipt } from "components/status.slint";
 import { QuickPanel } from "pages/quick.slint";
 import { Wordmark } from "components/brand.slint";
 import { CoolingMap } from "pages/cooling-map.slint";
+import { BatteryCare, BatteryPoint, BatteryStats } from "pages/battery.slint";
+export { BatteryPoint, BatteryStats }
 import { Welcome } from "pages/welcome.slint";
 import { Studio, Deck, Look, Shelf } from "themes/style.slint";
 export { Studio, Deck, Look, Shelf }
@@ -16,11 +18,13 @@ export { Play, FrameBar, FrameReport }
 export { Gaming, GameRule } from "pages/gaming.slint";
 export { Hsv, Editors, Knot, Curve, Lighting } from "components/editors.slint";
 import { AccessSheet } from "pages/access.slint";
-import { Navigation, Workspace, WorkspaceData, Entry, Feature } from "pages/workspace.slint";
-export { WorkspaceData, Entry, Feature }
+import { Navigation, Workspace, WorkspaceData, Entry } from "pages/workspace.slint";
+import { DeviceSummary, Feature } from "pages/compatibility.slint";
+export { WorkspaceData, Entry, Feature, DeviceSummary }
 import { Wave, Motion, Ink, Label, Panel, Action, Symbol } from "components/components.slint";
 import { Profiles } from "pages/profiles.slint";
-import { Battery, ThermalCard, Heat } from "components/instruments.slint";
+import { Battery, Power } from "components/power.slint";
+import { ThermalCard, Heat } from "components/instruments.slint";
 import { Trace, Cursor, Chart, MiniChart } from "components/chart.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
 export { Trace, Cursor }
@@ -70,10 +74,32 @@ export component Dashboard inherits Window {
     in property <bool> scanning;
     in property <string> competing;
     in property <string> report;
-    in property <[Feature]> features;
-    in property <string> profile-key;
+    in property <DeviceSummary> support;
+    in-out property <int> support-tab;
     in property <int> health: -1;
-    in property <string> capacity-pair;
+    in property <BatteryStats> stats;
+    in property <[BatteryPoint]> daily;
+    in property <[BatteryPoint]> levels;
+    in property <bool> storage-error;
+    in property <int> battery-epoch;
+    in property <bool> candidate;
+    in property <bool> limit-writable;
+    in property <bool> inspecting;
+    in property <int> reminder;
+    in property <bool> alert-pending;
+    in property <bool> alert-error;
+    in property <string> limit;
+    in property <bool> limit-busy;
+    in-out property <bool> care-open;
+    callback set-reminder(int);
+    callback charge-limit(int);
+    callback cancel-limit();
+    callback reset-battery();
+    callback battery-tick();
+    changed care-open => {
+        if care-open {root.battery-tick(); root.read-health();}
+        else {root.cancel-limit(); keys.focus();}
+    }
     in property <bool> health-busy;
     callback read-health();
     callback confirm-access();
@@ -94,6 +120,7 @@ export component Dashboard inherits Window {
     in property <string> renderer;
     in property <bool> fa;
     in property <Reading> data;
+    out property <string> power-label: Power.describe(fa, data.ac, data.battery, data.charging);
     in property <Trace> cpu;
     in property <Trace> ram;
     in property <Cursor> cursor;
@@ -132,7 +159,10 @@ export component Dashboard inherits Window {
     callback sample();
     callback pause(bool);
     Timer { interval: 1s; running: Play.enabled; triggered => { Play.tick(); } }
-    changed paused => { if (!root.paused && Play.open) {Play.refresh();} }
+    changed paused => {
+        if root.paused {root.cancel-limit();}
+        if !root.paused && Play.open {Play.refresh();}
+    }
     changed minimized => { if (root.minimized && root.minimize-tray && root.can-hide) { root.to-tray(); } else { root.pause(root.minimized); } }
     Timer {
         interval: root.smooth ? 1s : 2s;
@@ -167,8 +197,8 @@ export component Dashboard inherits Window {
     private property <int> changes;
     private property <float> transition: changes;
     animate transition { duration: Motion.glide; easing: cubic-bezier(0.15,0.77,0.21,1); }
-    changed quick => {changes += 1;}
-    changed page => {analysis = false; explanation = ""; changes += 1; motion-open = false; }
+    changed quick => {changes += 1; if root.quick {root.care-open=false;}}
+    changed page => {support-tab = 0; analysis = false; explanation = ""; changes += 1; motion-open = false; }
     private property <float> entering: clamp(changes - transition,0,1);
     // Cached surfaces must land on the physical pixel grid at fractional DPI.
     // Only round the settled geometry. Arrival and hover remain subpixel.
@@ -180,11 +210,13 @@ export component Dashboard inherits Window {
     private property <length> space: self.width - pad * 2;
     private property <length> gap: snap(Studio.current.compact ? 9px : clamp(self.width * 0.016, 12px, 24px));
     private property <length> card: snap(Studio.deck.hide ? (space - gap) / 2 : (space - gap * 2) / 3);
-    out property <bool> covered: root.quick || root.paused || root.minimized || root.commands-open || root.about || root.show-map || root.welcome || root.access != 0 || Studio.sheet > 0;
+    out property <bool> covered: root.quick || root.paused || root.minimized || root.commands-open || root.about || root.show-map || root.care-open || root.welcome || root.access != 0 || Studio.sheet > 0;
     changed covered => {if !root.covered && root.page==0 {root.refresh-chart();}}
     pure function place(item:int) -> length {
         return Studio.position(Studio.deck.order,item,Studio.deck.hide) * (root.card + root.gap);
     }
+    out property <bool> monitoring-only: !root.triton-map && !root.workspace.live && !root.workspace.can-enable && !root.workspace.observing;
+    private property <bool> windows-only: root.heat.cpu<0 && root.heat.cpu-rpm<0 && root.heat.gpu-rpm<0 && root.heat.third<0 && root.heat.system<0;
     private property <length> heading: snap(Studio.current.compact ? 36px : clamp(self.height * 0.068, 37px, 59px));
     private property <length> hero: snap(Studio.current.compact ? 140px : clamp((self.height - 130px) * 0.29, 140px, 270px));
     private property <length> top: snap(65px) + heading + hero;
@@ -193,6 +225,7 @@ export component Dashboard inherits Window {
     private property <length> content-height: self.height - lower - snap(34px);
     in-out property <bool> expanded;
     in-out property <bool> analysis;
+    in-out property <bool> compare-halves;
     in-out property <int> zoom-span;
     out property <int> plot-span: analysis && zoom-span > 0 ? zoom-span : span;
     changed plot-span => {if !root.covered && root.page==0 {root.refresh-chart();}}
@@ -220,6 +253,7 @@ export component Dashboard inherits Window {
         if id=="performance" || id=="overlay" {Play.open=id=="overlay"; root.navigate(2);}
         if id=="lighting" {root.navigate(3);}
         if id=="system" {root.navigate(4);}
+        if id=="battery" {root.care-open=true;}
         if id=="settings" {root.navigate(5);}
         if id=="themes" || id=="gallery" || id=="layout" {Studio.open(id=="layout" ? 1 : id=="themes" ? 2 : 3);}
         if id=="guide" {root.welcome=true;}
@@ -254,19 +288,24 @@ export component Dashboard inherits Window {
         pinned <=> root.panel-pinned;
         opacity: 1 - root.entering * 0.48;
         fa: root.fa; heat: root.heat; state: root.workspace; turbo-ready: root.turbo-ready;
-        cpu: root.data.cpu; ram: root.data.ram; battery: root.data.battery; ac: root.data.ac;
+        cpu: root.data.cpu; ram: root.data.ram; battery: root.data.battery; ac: root.data.ac; charging: root.data.charging;
         notice: root.notice; can-hide: root.can-hide;
         expand => {root.panel(false);}
         park => {root.to-tray();}
         choose(i) => {root.choose(i,0,"");}
     }
     if !root.quick && root.page > 0: Workspace {
-        x: root.pad; y: 68px + 15px * root.entering; height: parent.height - 102px; width: root.space;
-        opacity: 1 - root.entering * 0.55;
+        x: root.pad; y: 68px; height: parent.height - 102px; width: root.space;
+        entering: root.entering;
         page: root.page; fa: root.fa; data: root.workspace; device: root.device;
         sensors: root.sensors; notice: root.notice;
-        features: root.features; profile-key: root.profile-key;
-        health: root.health; capacity-pair: root.capacity-pair; health-busy: root.health-busy;
+        support: root.support; support-tab <=> root.support-tab;
+        windows-readings: [Ink.reading(root.data.cpu,false),Ink.reading(root.data.ram,false),
+            Ink.reading(root.heat.gpu,true),Ink.reading(root.data.battery,false),
+            root.data.ac==1 ? (root.fa ? "برق" : "AC") : root.data.ac==0 ? (root.fa ? "باتری" : "Battery") : "—"];
+        show-windows: root.windows-only;
+        health: root.health; health-busy: root.health-busy;
+        care => {root.care-open=true;}
         review => {root.access=5;}
         guide => {root.welcome=true;}
         triton-map: root.triton-map;
@@ -297,6 +336,7 @@ export component Dashboard inherits Window {
         }
         Chart {
             y: 52px; height: parent.height - self.y; large: true;
+            compare <=> root.compare-halves;
             thermal <=> root.thermal; sequence: root.sequence; stride: root.stride; previous-extent: root.previous-extent;
             fa: root.fa; cpu: root.cpu; ram: root.ram; cursor: root.cursor; span: root.plot-span; extent: root.extent;
             latest-cpu: root.thermal ? root.heat.cpu : root.data.cpu; latest-ram: root.thermal ? root.heat.gpu : root.data.ram;
@@ -307,19 +347,28 @@ export component Dashboard inherits Window {
     }
     if !root.quick && root.page == 0 && !root.analysis: Rectangle {
         x: root.pad; width: root.space;
-        opacity: 1 - root.entering * 0.48 - root.arrival * 0.58;
-        y: 8px * root.entering + 11px * root.arrival;
+        // Translate on entry without allocating a window-sized opacity layer.
+        y: 7px * root.entering + 10px * root.arrival;
         Profiles {
             y: root.snap(65px); height: root.hero; paused: root.covered || root.game-covered;
             data: root.workspace; fa: root.fa; turbo-ready: root.turbo-ready;
+            monitor: root.monitoring-only;
+            shortcut(i) => {
+                if i == 0 {root.navigate(4);}
+                else if i == 1 {root.analysis=true;}
+                else {root.care-open=true;}
+            }
             choose(i) => {root.choose(i,0,"");}
             explain(reason) => { if root.workspace.can-enable {root.connect-device();} else {root.explanation = reason; reset.restart();} }
         }
         Rectangle {
+            // The navigation actions rarely change while the curves or fans
+            // animate. Keep each strip separate so hover only redraws its row.
+            cache-rendering-hint: Motion.smooth;
             y: root.top - root.heading; height: root.heading;
             Label {
                 width: parent.width; color: Ink.white; font-weight: 600; font-size: 17px; font-family: Ink.heading(root.fa);
-                horizontal-alignment: root.fa ? right : left; text: root.fa ? "دمای قطعات" : "Thermals";
+                horizontal-alignment: root.fa ? right : left; text: root.windows-only ? (root.fa ? "وضعیت" : "Vitals") : (root.fa ? "دمای قطعات" : "Thermals");
             }
             Rectangle {x: root.fa ? parent.width - 97px : 88px; height: 17px; width: 1px; background: Ink.edge;}
             Label {
@@ -329,7 +378,9 @@ export component Dashboard inherits Window {
             Action {
                 x: root.fa ? 0px : parent.width - self.width; width: 128px; height: 30px; with-icon: true; primary: true;
                 background: self.hovered ? Ink.tint : transparent;
-                glyph: @image-url("../assets/icons/Fan.svg"); label: root.fa ? "کنترل فن" : "Fan controls"; hit => {root.navigate(1);}
+                glyph: root.monitoring-only ? @image-url("../assets/icons/Laptop.svg") : @image-url("../assets/icons/Fan.svg");
+                label: root.monitoring-only ? (root.fa ? "سازگاری" : "Compatibility") : (root.fa ? "کنترل فن" : "Fan controls");
+                hit => {root.navigate(root.monitoring-only ? 4 : 1);}
             }
             if root.workspace.pending: Rectangle {
                 x: root.fa ? 135px : parent.width - self.width - 135px;
@@ -353,12 +404,14 @@ export component Dashboard inherits Window {
         for i in 2: ThermalCard {
             width: root.snap((parent.width - root.gap) / 2); x: (i == 0) == (root.fa != Studio.deck.flip) ? parent.width - self.width : 0px;
             y: root.top + (10px + i * 6px) * (root.entering + root.arrival); height: root.tiles; fa: root.fa; paused: root.covered || root.game-covered;
+            load: root.data.cpu; windows: i==1 && root.heat.windows;
             gpu: i == 1; value: i == 0 ? root.heat.cpu : root.heat.gpu;
             duty: i == 0 ? root.heat.cpu-duty : root.heat.gpu-duty;
             rpm: i == 0 ? root.heat.cpu-rpm : root.heat.gpu-rpm;
-            open => {root.expanded = true; root.thermal = true;}
+            open => {root.expanded = true; root.thermal = self.value >= 0 || (i==1 && root.heat.cpu>=0);}
         }
         Rectangle {
+            cache-rendering-hint: Motion.smooth;
             y: root.lower - root.heading; height: root.heading;
             Action {
                 x: root.fa ? parent.width - self.width : 0px; width: 177px; height: 31px;
@@ -396,8 +449,9 @@ export component Dashboard inherits Window {
             }
         }
         if !root.expanded: Rectangle {
-            y: root.lower + 7px * root.reveal; height: root.content-height; opacity: 1 - root.reveal * 0.75;
+            y: root.lower + 15px*root.arrival + 7px * root.reveal; height: root.content-height; opacity: 1 - root.reveal * 0.75;
             for i in 2: MiniChart {
+                history-label: i == 0 && root.heat.cpu < 0 && root.data.cpu >= 0;
                 width: root.card; x: root.fa ? parent.width - self.width - root.place(i) : root.place(i); fa: root.fa;
                 memory: i == 1; trace: i == 0 ? root.cpu : root.ram;
                 cursor: root.cursor; span: root.span; extent: root.extent;
@@ -420,8 +474,9 @@ export component Dashboard inherits Window {
             range(s) => {root.range(s);}
         }
         if !Studio.deck.hide: Battery {
-            x: root.expanded ? (root.fa != (root.place(2)==0px) ? 0px : parent.width - self.width) : (root.fa ? parent.width - self.width - root.place(2) : root.place(2)); width: root.card; y: root.lower; height: root.content-height;
-            fa: root.fa; value: root.data.battery; ac: root.data.ac; charging: root.data.charging; paused: root.covered || root.game-covered;
+            x: root.expanded ? (root.fa != (root.place(2)==0px) ? 0px : parent.width - self.width) : (root.fa ? parent.width - self.width - root.place(2) : root.place(2)); width: root.card; y: root.lower + 18px*root.arrival; height: root.content-height;
+            status: root.power-label; fa: root.fa; value: root.data.battery; ac: root.data.ac; charging: root.data.charging; paused: root.covered || root.game-covered;
+            care => {root.care-open=true;}
         }
     }
     reset := Timer { running: false; interval: 5s; triggered => {root.explanation = ""; self.running = false;} }
@@ -540,6 +595,10 @@ export component Dashboard inherits Window {
         }
     }
     }
+    if !root.quick && root.wash > 0 && Motion.smooth: Rectangle {
+        y: 52px; height: parent.height - self.y;
+        background: @linear-gradient(root.fa ? 250deg : 110deg,Ink.gold.with-alpha(root.wash*0.095),Ink.rose.with-alpha(root.wash*0.035) 42%,Ink.rose.with-alpha(0));
+    }
     if !root.quick && (root.wash > 0 || root.arrival > 0): Rectangle {
         height: 2px; y: 50px; clip: true;
         private property <float> progress: 1 - max(root.wash, root.arrival);
@@ -565,8 +624,19 @@ export component Dashboard inherits Window {
         }
     }
     if root.show-map && root.triton-map: CoolingMap {
-        fa: root.fa; heat: root.heat;
+        fa: root.fa; heat: root.heat; paused: root.paused || root.game-covered || root.minimized;
         close => {root.show-map=false;}
+    }
+    if root.care-open && !root.quick: BatteryCare {
+        fa: root.fa; stats: root.stats; charge: root.data.battery; ac:root.data.ac; power-label:root.power-label; charging: root.data.charging;
+        daily: root.daily; levels: root.levels; storage-error: root.storage-error;
+        reminder: root.reminder; alert-pending: root.alert-pending; alert-error: root.alert-error;
+        busy: root.health-busy; limit: root.limit; limit-busy: root.limit-busy;
+        inspecting: root.inspecting; candidate: root.candidate; writable: root.limit-writable; tray-ready: root.can-hide;
+        refresh => {root.read-health();}
+        change(n) => {root.charge-limit(n);}
+        notify(n) => {root.set-reminder(n);}
+        close => {root.care-open=false;}
     }
     if root.welcome: Welcome {
         y: 52px; height: parent.height - 52px; width: parent.width;

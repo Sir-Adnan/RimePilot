@@ -319,6 +319,13 @@ pub mod part {
     pub const RESTORE: u16 = ALL & !FIRMWARE_OWNED;
 }
 
+#[derive(Default, Copy, Clone)]
+pub(crate) struct CurveSample {
+    /// Require two consecutive complete samples before re-entering Custom.
+    ready: bool,
+    pub pair: Option<[u16; 2]>,
+}
+
 /// The user's settings plus everything needed to put them on the hardware.
 pub struct Controller<B: Backend> {
     /// The firmware (WMI in the app, a mock in the tests).
@@ -335,10 +342,11 @@ pub struct Controller<B: Backend> {
     pub limiter: Box<dyn EcoLimiter>,
     /// Balanced/Eco fan curve fell back to the firmware's Auto (temperatures unreadable).
     pub curve_fell_back_to_auto: bool,
-    /// Require two consecutive complete samples before re-entering Custom.
-    curve_sample_ready: bool,
+    pub(crate) sample: CurveSample,
     /// Optional faster response to rising heat, scoped to this controller.
     pub(crate) smart_cooling: bool,
+    /// A thermal power reduction keeps the Balanced fan response and track history.
+    pub(crate) thermal_eco: bool,
     /// Curve state per fan group (smoothed temperature, current speed).
     pub tracks: [FanTrack; 2],
 }
@@ -354,8 +362,9 @@ impl<B: Backend> Controller<B> {
             read_power: None,
             limiter: Box::new(NoEcoLimiter),
             curve_fell_back_to_auto: false,
-            curve_sample_ready: false,
+            sample: CurveSample::default(),
             smart_cooling: false,
+            thermal_eco: false,
             tracks: Default::default(),
         }
     }
@@ -364,9 +373,9 @@ impl<B: Backend> Controller<B> {
     pub fn active_curve(&self) -> Option<&FanCurve> {
         if self.settings.turbo {
             None
-        } else if self.settings.eco {
+        } else if self.settings.eco && !self.thermal_eco {
             Some(&self.settings.eco_curve)
-        } else if self.settings.balanced {
+        } else if self.settings.balanced || self.settings.eco {
             Some(&self.settings.balanced_curve)
         } else {
             None
@@ -695,9 +704,9 @@ impl<B: Backend> Controller<B> {
         }
         let mhz = self.settings.eco_gpu_mhz;
         let note = self.limiter.set_eco(on, mhz)?;
-        let saved = (self.tracks, self.curve_fell_back_to_auto, self.curve_sample_ready);
-        if on {
-            let c = self.settings.eco_curve.clone();
+        let saved = (self.tracks, self.curve_fell_back_to_auto, self.sample);
+        if on && !(self.thermal_eco && self.settings.balanced) {
+            let c = if self.thermal_eco { &self.settings.balanced_curve } else { &self.settings.eco_curve }.clone();
             self.prime(&c);
         }
         let r = self.update(part::TURBO | part::FANS | part::GPU, |s| {
@@ -708,7 +717,7 @@ impl<B: Backend> Controller<B> {
             }
         });
         if let Err(e) = r {
-            (self.tracks, self.curve_fell_back_to_auto, self.curve_sample_ready) = saved;
+            (self.tracks, self.curve_fell_back_to_auto, self.sample) = saved;
             let _ = self.limiter.set_eco(!on, mhz);
             return Err(e);
         }
@@ -728,7 +737,7 @@ impl<B: Backend> Controller<B> {
             return Err(Error::NotPresent("fan control"));
         }
         let released = if on { self.release_eco()? } else { false };
-        let saved = (self.tracks, self.curve_fell_back_to_auto, self.curve_sample_ready);
+        let saved = (self.tracks, self.curve_fell_back_to_auto, self.sample);
         if on {
             let c = self.settings.balanced_curve.clone();
             self.prime(&c);
@@ -741,7 +750,7 @@ impl<B: Backend> Controller<B> {
             }
         });
         if r.is_err() {
-            (self.tracks, self.curve_fell_back_to_auto, self.curve_sample_ready) = saved;
+            (self.tracks, self.curve_fell_back_to_auto, self.sample) = saved;
             self.restore_eco(released);
         }
         r
@@ -758,7 +767,7 @@ impl<B: Backend> Controller<B> {
 
     /// Temperature that drives a fan group: CPU fan by CPU, GPU fans by GPU (CPU if no GPU
     /// sensor). `None` when unreadable or implausible.
-    fn group_temp(&self, g: FanGroup) -> Option<f32> {
+    fn group_temp(&self, g: FanGroup) -> Option<u16> {
         let sensor = match g {
             FanGroup::Gpu if self.caps.sensors.contains(&Sensor::GpuTemp) => Sensor::GpuTemp,
             _ => Sensor::CpuTemp,
@@ -766,11 +775,10 @@ impl<B: Backend> Controller<B> {
         query(&self.hw, Method::GetGamingSysInfo, sensor.input(), decode_sensor)
             .ok()
             .filter(|t| VALID_TEMP_C.contains(t))
-            .map(f32::from)
     }
 
     pub(crate) fn reset_curve_samples(&mut self) {
-        self.curve_sample_ready = false;
+        self.sample.ready = false;
         self.tracks = Default::default();
     }
 
@@ -790,7 +798,7 @@ impl<B: Backend> Controller<B> {
             }
             match self.group_temp(g) {
                 Some(t) => {
-                    self.tracks[g.index()].step(curve, t);
+                    self.tracks[g.index()].step(curve, f32::from(t));
                 }
                 None => missing = true,
             }
@@ -832,11 +840,15 @@ impl<B: Backend> Controller<B> {
 
     /// One curve step for `curve_tick`: read the temperatures, step the tracks, write changes.
     fn advance_curve(&mut self) -> Result<Option<String>> {
+        self.sample.pair = None;
         let Some(curve) = self.active_curve().cloned() else { return Ok(None) };
-        let groups: Vec<FanGroup> = FanGroup::ALL.into_iter().filter(|g| self.caps.has_group(*g)).collect();
-        let temps: Vec<Option<f32>> = groups.iter().map(|g| self.group_temp(*g)).collect();
-        if temps.iter().any(Option::is_none) {
-            self.curve_sample_ready = false;
+        let groups = FanGroup::ALL.map(|g| self.caps.has_group(g));
+        let temps = FanGroup::ALL.map(|g| if groups[g.index()] { self.group_temp(g) } else { None });
+        if let [Some(cpu), Some(gpu)] = temps {
+            self.sample.pair = Some([cpu, gpu]);
+        }
+        if groups.into_iter().zip(temps).any(|(present, temp)| present && temp.is_none()) {
+            self.sample.ready = false;
             if self.curve_fell_back_to_auto {
                 return Ok(None);
             }
@@ -847,8 +859,8 @@ impl<B: Backend> Controller<B> {
         }
         let was_auto = self.curve_fell_back_to_auto;
         if was_auto {
-            if !self.curve_sample_ready {
-                self.curve_sample_ready = true;
+            if !self.sample.ready {
+                self.sample.ready = true;
                 return Ok(None);
             }
             // Never reuse a pre-outage temperature or speed as the first target.
@@ -856,15 +868,17 @@ impl<B: Backend> Controller<B> {
         }
         self.curve_fell_back_to_auto = false;
         let before = self.tracks.map(|t| t.pct());
-        for (g, temp) in groups.iter().zip(&temps) {
-            self.tracks[g.index()].follow(&curve, temp.unwrap_or_default(), self.smart_cooling);
+        for (track, temp) in self.tracks.iter_mut().zip(temps) {
+            if let Some(t) = temp {
+                track.follow(&curve, f32::from(t), self.smart_cooling);
+            }
         }
         let after = self.tracks.map(|t| t.pct());
         if was_auto {
             // Back from Auto: the fan mode has to be set to Custom again too.
             self.apply(part::FANS)?;
         } else {
-            for &g in &groups {
+            for g in FanGroup::ALL.into_iter().filter(|g| groups[g.index()]) {
                 if before[g.index()] != after[g.index()] {
                     self.send_fan_speed(g, after[g.index()])?;
                 }
@@ -898,19 +912,40 @@ impl<B: Backend> Controller<B> {
         self.limiter.set_eco(self.settings.eco && !self.settings.turbo, self.settings.eco_gpu_mhz)
     }
 
-    /// Check every present slot, including the second GPU-side fan.
+    /// Check both GPU slots independently. An absent slot invalidates the write mask.
+    fn fan_modes_match(&self, expected: impl Fn(FanGroup) -> FanMode) -> Result<bool> {
+        let mut matched = self.caps.fan_slots != 0;
+        for g in FanGroup::ALL {
+            for slot in self.caps.group_slots(g) {
+                let mode = query(&self.hw, Method::GetGamingFanBehavior, 1 << slot, |out| decode_fan_mode(slot, out))?;
+                matched &= mode.ok_or(Error::NotPresent("fan"))? == expected(g);
+            }
+        }
+        Ok(matched)
+    }
+
+    pub(crate) fn confirm_fans(&self) -> Result<bool> {
+        self.fan_modes_match(|g| self.effective_fan_mode(g))
+    }
+
+    pub(crate) fn confirm_turbo(&self) -> bool {
+        let misc = |idx: MiscSetting| query(&self.hw, Method::GetGamingMiscSetting, idx as u64, decode_misc);
+        misc(MiscSetting::Turbo) == Ok(u8::from(self.settings.turbo))
+            && misc(MiscSetting::GpuOc).is_ok_and(|v| v & 0x0f == self.effective_gpu_oc() as u8)
+            && (!self.caps.turbo_led
+                || query(&self.hw, Method::GetGamingLed, TURBO_LED_ID, decode_turbo_led) == Ok(self.settings.turbo))
+    }
+
     pub(crate) fn fans_on_auto(&self) -> bool {
-        self.caps.fan_slots != 0
-            && FanGroup::ALL.into_iter().flat_map(|g| self.caps.group_slots(g)).all(|slot| {
-                query(&self.hw, Method::GetGamingFanBehavior, 1 << slot, |out| decode_fan_mode(slot, out))
-                    == Ok(Some(FanMode::Auto))
-            })
+        self.fan_modes_match(|_| FanMode::Auto) == Ok(true)
     }
 
     /// Recovery deliberately ignores manual preferences and stale curve targets.
     pub(crate) fn recover_fans(&self) -> bool {
-        if self.fans_on_auto() {
-            return true;
+        match self.fan_modes_match(|_| FanMode::Auto) {
+            Ok(true) => return true,
+            Err(_) => return false,
+            Ok(false) => {}
         }
         let items = FanGroup::ALL.map(|g| (g, FanMode::Auto));
         self.caps.fan_slots != 0

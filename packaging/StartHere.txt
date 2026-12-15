@@ -6,7 +6,8 @@ finds commands. The native dashboard uses the Microsoft Visual C++ x64
 runtime and a graphics driver with OpenGL. Try --skia for Direct3D.
 
 Monitoring starts without administrator privileges. --inspect keeps the
-hardware controls locked. Only Acer PT515-51 has a control profile.
+hardware controls locked. Only Acer PT515-51 has gaming controls.
+Separate battery checks depend on the exact model and firmware.
 Never run another fan controller at the same time. Close competing tools
 before approving a helper. Live firmware validation is still pending.
 

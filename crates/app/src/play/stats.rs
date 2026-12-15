@@ -3,6 +3,8 @@ use crate::{FrameBar, FrameReport};
 use slint::{ModelRc, SharedString};
 use std::collections::VecDeque;
 
+pub const STRIP: usize = 32;
+
 #[derive(Default)]
 struct Average {
     sum: u64,
@@ -89,12 +91,25 @@ impl Stats {
         }
         self.history.push_back(sample);
     }
-    // A hidden overlay needs the aggregates but no formatted strings.
-    pub fn hud_values(&self) -> [String; 6] {
+    // A zero marks missing data. Valid intervals always have a visible bar.
+    pub fn strip(&self) -> [u8; STRIP] {
+        let mut strip = [0; STRIP];
+        for (out, sample) in strip.iter_mut().rev().zip(self.history.iter().rev()) {
+            if sample.n > 0 {
+                let divisor = sample.n * 1000;
+                *out = ((sample.us + divisor / 2) / divisor).clamp(1, 50) as u8;
+            }
+        }
+        strip
+    }
+
+    pub fn hud_values(&self, compact: bool) -> [String; 6] {
         let Some(sample) = self.history.back() else { return Default::default() };
         let system = sample.system;
         let number = |i: usize| {
-            if system[i] < 0 {
+            if compact {
+                String::new()
+            } else if system[i] < 0 {
                 "—".to_string()
             } else {
                 format!("{}{}", system[i], if i < 2 { "%" } else { "" })
@@ -158,6 +173,20 @@ impl Stats {
     }
 }
 #[test]
+fn strip_tracks_the_last_samples_in_order_with_holes_and_saturation() {
+    let mut s = Stats::new("x".into());
+    for _ in 0..40 {
+        s.sample(&[8_333], [-1; 4]);
+    }
+    for batch in [&[400, 600][..], &[], &[16_667, 33_333], &[90_000]] {
+        s.sample(batch, [-1; 4]);
+    }
+    let strip = s.strip();
+    assert_eq!(&strip[..STRIP - 4], &[8; STRIP - 4]);
+    assert_eq!(&strip[STRIP - 4..], &[1, 0, 25, 50]);
+}
+
+#[test]
 fn weighted_averages_tail_and_bounded_history() {
     let mut s = Stats::new("x".into());
     s.sample(&[10000; 98], [10, 40, -1, 50]);
@@ -168,7 +197,8 @@ fn weighted_averages_tail_and_bounded_history() {
     assert_eq!((report.cpu, report.ram, report.ct, report.gt), (20, 45, 73, 50));
     for _ in 0..100 {
         s.sample(&[], [-1; 4]);
-        assert_eq!(s.hud_values()[0], "—");
+        assert_eq!(s.hud_values(false)[0], "—");
+        assert!(s.hud_values(true)[2..].iter().all(String::is_empty));
     }
     assert_eq!(s.csv().lines().count(), 61);
     assert!(s.csv().ends_with("102,0,0,,,,\r\n"));

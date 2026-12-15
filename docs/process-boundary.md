@@ -16,6 +16,10 @@ On an automatic Windows resume notification, the native tray forwards a wake eve
 
 Only an explicit Settings action starts a GitHub release request on a worker thread. A second action streams the versioned MSI, checks its size and SHA-256, then exposes the download folder. Installation is manual. The tray handles the optional PT515-51 shortcut without a hook or a broker. The separate cold-launch remap needs an administrator terminal and restart. Setup does not invoke it.
 
+### Battery policy
+
+[Battery Care](battery-care.md) reads aggregate Windows capacities as a standard user. The tray registers for power changes only when reminders are enabled. Five exact Acer products can request a separate PID-pinned, single-operation pipe. The child accepts `--battery-check` with the parent PID. Only three of those products may request `--battery-80` or `--battery-default`. Both sides enforce the distinction. The pipe must echo the same operation. Every request needs its own Windows approval. Neither gaming role accepts battery policy commands. No arbitrary percentage, calibration, path or registry input crosses this channel.
+
 ### Optional game metrics
 
 The Quick panel uses the existing native window and control session. Only the local tray receives launch requests for the full dashboard, Quick panel or toggle. These requests carry no hardware commands. Inspection and benchmark windows use isolated hosts. The optional sign-in entry starts the ordinary tray with `--hidden` and never starts a helper.
@@ -29,6 +33,8 @@ The frame helper stops on disconnect, game exit or request timeout. Normal shutd
 When standard-user reads fail on the verified model, the native dashboard offers **Read sensors**. The separate `--sensors <pid>` role requires explicit confirmation and Windows approval. It shares the process checks and hardware mutex with the controller. After an independent handshake and layout check, the read-only loop accepts only sample and heartbeat requests with a null argument. It skips saved settings, restore, events and power limits. End this session before requesting control. Parking the renderer in sensor-only mode closes the connection. Opting into game tracking keeps the renderer resident. Inspection and benchmark launches cannot request either helper.
 
 The Slint display can query Windows graphics adapter temperature on a bounded worker when the vendor GPU reading is missing. This reading is used only for display and history. It cannot authorize control or drive fan curves.
+
+The [field check](device-support.md#read-only-field-check) runs at normal integrity. Its only optional helper is the sensor role, requested explicitly with `--validate-hardware --read-sensors` on a PT515-51. It uses the same approval, pipe and layout checks. There is no automatic escalation on a standard read failure. The sensor report intentionally includes temperatures and fan RPM and is separate from the compatibility summary.
 
 ## Monitoring session
 
@@ -46,7 +52,7 @@ Windows resource counters run in the ordinary dashboard process. A separate stan
 
 ## Native automation
 
-Only the standard-user client runs process snapshots, reads [game rules](gaming.md) and registers optional global shortcuts. The verified writable helper accepts `game` with `"balanced"`, `"eco"` or `null` to release. It chooses the effective mode from the power gate, keeps the prior selection in memory and excludes the temporary selection from settings saves. `smart` accepts a Boolean on a compatible layout. These two commands are unavailable to the read-only helper. The regular recovery journal also covers temporary profiles.
+Only the standard-user client runs process snapshots, reads [game rules](gaming.md) and registers optional global shortcuts. The verified writable helper accepts `game` with `"balanced"`, `"eco"`, `"standby"` for battery-only behavior, `["balanced",85]`, `["balanced",90]` or `null` to release. Requests convey neither executable names nor sensor values. The controller checks its own power gate and raw temperature pair, keeps the prior selection in memory and excludes the temporary selection from settings saves. The response separates the requested rule, threshold, effective mode and reason. A manual selection clears ownership. `smart` accepts a Boolean on a compatible layout. These two commands are unavailable to the read-only helper. The regular recovery journal also covers temporary profiles.
 
 ## Verification required before release
 

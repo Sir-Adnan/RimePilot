@@ -13,8 +13,17 @@ export component LayoutEditor inherits Rectangle {
     }
 
     Label {
-        width: parent.width; height: 24px; y: 0px; horizontal-alignment: root.fa ? right : left;
-        text: root.fa ? "کارت‌ها را بکشید یا با پیکان‌ها جابه‌جا کنید." : "Drag a card onto another to swap them, or use the arrows.";
+        width: parent.width - 310px; x:root.fa ? 310px : 0px; height: 24px; y: 0px; horizontal-alignment: root.fa ? right : left;
+        text: root.fa ? "کارت‌ها را بکشید یا از پیکان‌ها استفاده کنید." : "Drag cards or use the arrows to reorder.";
+    }
+    for preset[i] in [{order:0,flip:false,hide:false,history:false},
+                      {order:4,flip:false,hide:false,history:false},
+                      {order:0,flip:true,hide:true,history:true}]: Action {
+        width: 96px; height: 27px; y: -2px;
+        x: root.fa ? (2-i)*101px : parent.width - 298px + i*101px;
+        primary: Studio.layout == preset;
+        label: (root.fa ? ["روزمره","باتری","بازی"] : ["Everyday","Battery","Gaming"])[i];
+        hit => {Studio.layout=preset;}
     }
     for i in 3: Rectangle {
         private property <int> item: Studio.item(Studio.layout.order,i);
@@ -23,6 +32,7 @@ export component LayoutEditor inherits Rectangle {
         x: (root.fa ? 2 - i : i) * root.step;
         border-width: 1px; border-radius: 15px;
         border-color: root.target == i || grip.has-hover ? tone : Ink.edge;
+        animate border-color {duration:Motion.fast;}
         background: @linear-gradient(140deg,tone.with-alpha(root.target==i ? 0.21 : 0.09),Ink.panel);
         opacity: root.drag==i ? 0.45 : item==2 && Studio.layout.hide ? 0.59 : 1;
         animate opacity {duration:Motion.fast;}

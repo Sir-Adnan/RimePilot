@@ -94,6 +94,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
     }
     let event = match message {
         WM_POWERBROADCAST if wp.0 == 0x12 => Event::Resume,
+        WM_POWERBROADCAST if wp.0 == PBT_POWERSETTINGCHANGE as usize || wp.0 == PBT_APMPOWERSTATUSCHANGE as usize => {
+            Event::Power
+        }
         WM_CLOSE => Event::Command(EXIT),
         WM_ENDSESSION if wp.0 != 0 => Event::Command(EXIT),
         REQUEST => Event::Command(wp.0),
@@ -114,6 +117,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
 }
 
 pub enum Event {
+    Power,
     Button(bool),
     Command(usize),
     Closed(usize),
@@ -124,6 +128,35 @@ pub enum Event {
 }
 
 impl Tray {
+    pub fn watch_power(&self) -> Result<crate::reminder::Watch> {
+        crate::reminder::Watch::new(self.hwnd)
+    }
+
+    pub fn remind(&self, fa: bool, level: u8) {
+        let mut entry = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: 1,
+            uFlags: NIF_INFO,
+            dwInfoFlags: NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
+            ..Default::default()
+        };
+        let body = if fa {
+            format!("شارژ باتری به {level}٪ رسید. این یادآور شارژ را متوقف نمی‌کند.")
+        } else {
+            format!("Battery reached {level}%. Charging continues until you unplug or the device stops it.")
+        };
+        for (dst, src) in entry.szInfoTitle.iter_mut().zip("RimePilot".encode_utf16()) {
+            *dst = src;
+        }
+        for (dst, src) in entry.szInfo.iter_mut().zip(body.encode_utf16()) {
+            *dst = src;
+        }
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &entry);
+        }
+    }
+
     pub fn create(isolated: bool) -> Result<Self> {
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);

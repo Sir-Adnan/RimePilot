@@ -31,10 +31,32 @@ pub(super) struct Profile {
     pub provider: Provider,
     pub series: &'static str,
     vendor: &'static [&'static str],
-    products: &'static [&'static str],
+    pub(super) products: &'static [&'static str],
 }
 
 pub(crate) const TRITON: &str = "acer-pt515-51";
+// Inventory aliases never select a controller. Keep the privileged profile explicit.
+macro_rules! inventory {
+    (acer, $series:literal, $id:literal, $prefix:literal, $code:literal) => {
+        Profile {
+            id: concat!("acer-", $id),
+            vendor: ACER,
+            products: &[concat!($prefix, " ", $code), $code],
+            series: $series,
+            provider: Provider::AcerProbe,
+        }
+    };
+    (asus, $series:literal, $id:literal, $prefix:literal, $code:literal) => {
+        Profile {
+            id: concat!("asus-", $id),
+            vendor: ASUS,
+            products: &[concat!($prefix, " ", $code, "_", $code), $code],
+            series: $series,
+            provider: Provider::AsusInventory,
+        }
+    };
+}
+
 pub(super) const MODELS: &[Profile] = &[
     Profile {
         id: TRITON,
@@ -43,55 +65,30 @@ pub(super) const MODELS: &[Profile] = &[
         series: "Predator Triton",
         provider: Provider::Triton515,
     },
-    Profile {
-        id: "acer-pt515-52",
-        vendor: ACER,
-        products: &["PREDATOR PT515-52", "PT515-52"],
-        series: "Predator Triton",
-        provider: Provider::AcerProbe,
-    },
-    Profile {
-        id: "acer-ph315-54",
-        vendor: ACER,
-        products: &["PREDATOR PH315-54", "PH315-54"],
-        series: "Predator Helios",
-        provider: Provider::AcerProbe,
-    },
-    Profile {
-        id: "acer-phn16-71",
-        vendor: ACER,
-        products: &["PREDATOR PHN16-71", "PHN16-71"],
-        series: "Predator Helios Neo",
-        provider: Provider::AcerProbe,
-    },
-    Profile {
-        id: "acer-an515-58",
-        vendor: ACER,
-        products: &["NITRO AN515-58", "AN515-58"],
-        series: "Nitro",
-        provider: Provider::AcerProbe,
-    },
-    Profile {
-        id: "acer-anv15-51",
-        vendor: ACER,
-        products: &["NITRO ANV15-51", "ANV15-51"],
-        series: "Nitro V",
-        provider: Provider::AcerProbe,
-    },
-    Profile {
-        id: "asus-ga402rj",
-        vendor: ASUS,
-        products: &["ROG ZEPHYRUS G14 GA402RJ_GA402RJ", "GA402RJ"],
-        series: "ROG Zephyrus",
-        provider: Provider::AsusInventory,
-    },
-    Profile {
-        id: "asus-fx507zm",
-        vendor: ASUS,
-        products: &["ASUS TUF GAMING F15 FX507ZM_FX507ZM", "FX507ZM"],
-        series: "TUF Gaming",
-        provider: Provider::AsusInventory,
-    },
+    inventory!(acer, "Predator Triton", "pt515-52", "Predator", "PT515-52"),
+    inventory!(acer, "Predator Triton", "pt14-51", "Predator", "PT14-51"),
+    inventory!(acer, "Predator Helios", "ph315-53", "Predator", "PH315-53"),
+    inventory!(acer, "Predator Helios", "ph315-54", "Predator", "PH315-54"),
+    inventory!(acer, "Predator Helios", "ph16-71", "Predator", "PH16-71"),
+    inventory!(acer, "Predator Helios", "ph16-72", "Predator", "PH16-72"),
+    inventory!(acer, "Predator Helios", "ph18-71", "Predator", "PH18-71"),
+    inventory!(acer, "Predator Helios Neo", "phn16-71", "Predator", "PHN16-71"),
+    inventory!(acer, "Predator Helios Neo", "phn16-72", "Predator", "PHN16-72"),
+    inventory!(acer, "Nitro", "an16-41", "Nitro", "AN16-41"),
+    inventory!(acer, "Nitro", "an515-57", "Nitro", "AN515-57"),
+    inventory!(acer, "Nitro", "an515-58", "Nitro", "AN515-58"),
+    inventory!(acer, "Nitro", "an517-54", "Nitro", "AN517-54"),
+    inventory!(acer, "Nitro V", "anv15-51", "Nitro", "ANV15-51"),
+    inventory!(asus, "ROG Zephyrus", "ga402rj", "ROG Zephyrus G14", "GA402RJ"),
+    inventory!(asus, "ROG Zephyrus", "ga402xv", "ROG Zephyrus G14", "GA402XV"),
+    inventory!(asus, "ROG Zephyrus", "ga403uv", "ROG Zephyrus G14", "GA403UV"),
+    inventory!(asus, "ROG Zephyrus", "gu605mi", "ROG Zephyrus G16", "GU605MI"),
+    inventory!(asus, "ROG Strix", "g614jv", "ROG Strix", "G614JV"),
+    inventory!(asus, "ROG Strix", "g834jy", "ROG Strix", "G834JY"),
+    inventory!(asus, "TUF Gaming", "fx507zm", "ASUS TUF Gaming F15", "FX507ZM"),
+    inventory!(asus, "TUF Gaming", "fx507vv", "ASUS TUF Gaming F15", "FX507VV"),
+    inventory!(asus, "TUF Gaming", "fa507nv", "ASUS TUF Gaming A15", "FA507NV"),
+    inventory!(asus, "TUF Gaming", "fa617ns", "ASUS TUF Gaming A16", "FA617NS"),
 ];
 pub(super) fn exact(vendor: &str, model: &str) -> Option<&'static Profile> {
     MODELS.iter().find(|p| {
@@ -144,6 +141,7 @@ mod tests {
         let mut keys = std::collections::HashSet::new();
         for p in MODELS {
             assert!(keys.insert(p.id));
+            assert_eq!(p.id.split_once('-').unwrap().1, p.products[1].to_ascii_lowercase());
             assert!(p.id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'));
             assert_eq!(p.provider == Provider::Triton515, p.id == TRITON);
             for vendor in p.vendor {

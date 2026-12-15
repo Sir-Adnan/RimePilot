@@ -19,12 +19,17 @@ mod hotkeys;
 mod rules;
 
 pub(crate) fn eligible(provider: Provider, inspection: bool, probe: &str) -> bool {
-    !inspection && provider == Provider::Triton515 && matches!(probe, "stream" | "unavailable" | "lost")
+    !inspection && provider == Provider::Triton515 && matches!(probe, "stream" | "permission" | "unavailable" | "lost")
 }
 
 fn probe_text(probe: &str, fa: bool) -> &'static str {
     let (en, fa_text) = match probe {
         "observing" => ("Sensor access active · Read only", "دسترسی حسگر فعال است · فقط خواندنی"),
+        "sampling" => ("Checking temperatures and three fans…", "در حال بررسی دما و سه فن…"),
+        "readings-ok" => ("CPU, GPU and 3 fans · 3 valid samples", "پردازنده، گرافیک و سه فن · ۳ نمونهٔ معتبر"),
+        "incomplete" => {
+            ("Missing temperature or fan reading · Check device", "دادهٔ دما یا فن ناقص است · دستگاه را بررسی کنید")
+        }
         "live" => ("Hardware session connected", "ارتباط با سخت‌افزار برقرار است"),
         "checking" => ("Checking device capabilities…", "در حال بررسی قابلیت‌های دستگاه…"),
         "stream" => ("Reading sensors without administrator access", "پایش حسگرها بدون دسترسی مدیر"),
@@ -33,6 +38,9 @@ fn probe_text(probe: &str, fa: bool) -> &'static str {
         "lost" => ("Sensor signal lost", "ارتباط با حسگرها قطع شد"),
         "mismatch" => ("Unexpected sensor layout · Control locked", "چیدمان ناسازگار حسگرها · کنترل قفل شد"),
         "unavailable" => ("Device inventory unavailable", "اطلاعات سخت‌افزار در دسترس نیست"),
+        "permission" => {
+            ("Windows requires approval to read Acer sensors.", "خواندن حسگرهای ایسر به تأیید ویندوز نیاز دارد.")
+        }
         _ => ("Windows monitoring · No verified adapter", "پایش ویندوز · بدون رابط تأییدشده"),
     };
     if fa {
@@ -71,6 +79,8 @@ struct Bridge {
     inspect: bool,
     monitor: inspection::Monitor,
     sensors: crate::thermal::Sensors,
+    checks: crate::diagnostics::validation::Checks,
+    sensor_status: &'static str,
     client: Option<Client>,
     state: Value,
     caps: Value,
@@ -123,7 +133,7 @@ impl Bridge {
             1 => t("Cooling", "خنک‌کننده"),
             2 => t("Performance", "عملکرد"),
             3 => t("Keyboard lighting", "نورپردازی صفحه‌کلید"),
-            4 => t("System & compatibility", "سیستم و سازگاری"),
+            4 => t("Device compatibility", "سازگاری دستگاه"),
             5 => t("Settings", "تنظیمات"),
             _ => "",
         };
@@ -139,8 +149,36 @@ impl Bridge {
             t("Active profile", "پروفایل فعال")
         } else if self.probe == "observing" {
             t("End sensor access before enabling control.", "برای فعال کردن کنترل، دسترسی حسگر را پایان دهید.")
+        } else if page == 4 && self.device.provider != Provider::Triton515 {
+            match self.device.provider {
+                Provider::AsusInventory
+                    if self.caps["asusInterface"] == false || self.caps["asusDriverOk"] == false =>
+                {
+                    t(
+                        "Check ASUS System Control Interface in Device Manager, then scan again.",
+                        "رابط ASUS را در مدیریت دستگاه ویندوز بررسی و دوباره اسکن کنید.",
+                    )
+                }
+                Provider::AsusInventory => t(
+                    "Windows monitoring is available. ASUS firmware controls are not verified.",
+                    "پایش ویندوز فعال است. کنترل سخت‌افزار ایسوس هنوز تأیید نشده است.",
+                ),
+                Provider::AcerProbe => t(
+                    "Acer inventory is read only. Check Battery Care for charge options.",
+                    "اطلاعات ایسر فقط خواندنی است. گزینه‌های شارژ را در مراقبت از باتری ببینید.",
+                ),
+                _ => t(
+                    "Windows monitoring is available. Review the report to request model support.",
+                    "پایش ویندوز فعال است. برای درخواست پشتیبانی مدل، گزارش را بررسی کنید.",
+                ),
+            }
         } else if self.inspect {
             t("Inspection mode keeps hardware changes disabled.", "در حالت بررسی، تغییر سخت‌افزار غیرفعال است.")
+        } else if self.can_enable() && self.probe == "permission" {
+            t(
+                "Choose Read sensors to check temperatures without applying settings.",
+                "برای بررسی دما بدون اعمال تنظیمات، خواندن حسگرها را انتخاب کنید.",
+            )
         } else if self.can_enable() {
             t(
                 "Enable control to apply changes after Windows approval.",
@@ -176,6 +214,10 @@ impl Bridge {
                                 "Fans on Auto · Waiting for stable temperatures",
                                 "فن‌ها روی خودکار · در انتظار دمای پایدار",
                             )
+                        } else if self.probe == "observing" {
+                            probe_text(self.sensor_status, fa)
+                        } else if self.probe == "permission" && self.device.provider == Provider::AcerProbe {
+                            t("Acer access denied · Windows monitoring only", "دسترسی ایسر رد شد · فقط پایش ویندوز")
                         } else {
                             probe_text(&self.probe, fa)
                         }
@@ -188,7 +230,11 @@ impl Bridge {
             observing: self.probe == "observing",
             can_read: self.can_enable() && self.probe != "stream",
             can_enable: self.can_enable(),
-            retry: self.client.is_none() && matches!(self.probe.as_str(), "lost" | "mismatch" | "unavailable" | "slow"),
+            retry: self.client.is_none()
+                && matches!(
+                    self.probe.as_str(),
+                    "permission" | "lost" | "mismatch" | "unavailable" | "slow" | "inventory"
+                ),
             busy: self.busy && page != 5,
             entries: ModelRc::from(view.entries.as_slice()),
         });
@@ -199,11 +245,14 @@ impl Bridge {
         self.probe = probe.into();
         if probe == "observing" {
             self.outcome.clear();
+            self.checks = Default::default();
+            self.sensor_status = self.checks.update(&crate::thermal::vendor_values(packet));
         }
         if changed && packet["features"].is_object() {
             self.caps = packet["features"].clone();
         }
         self.sensors.packet(ui, packet);
+        self.automation.temperatures(ui, self.sensors.pair());
         if changed {
             self.render(ui);
         }
@@ -213,6 +262,11 @@ impl Bridge {
             return;
         }
         self.sensors.poll(ui);
+        if self.sensors.pair().is_none() && ui.global::<crate::Gaming>().get_peak() > 0 {
+            self.automation.temperatures(ui, None);
+        }
+        self.automation.preview_power(ui);
+        self.reconcile(ui);
         if let Some(client) = &self.client {
             if (self.live() || self.probe == "observing") && !self.sampling {
                 self.sampling = client.send("sample", &Value::Null);
@@ -254,7 +308,7 @@ impl Bridge {
                     }
                     ui.set_turbo_ready(false);
                     self.automation.stop(ui);
-                    ui.global::<crate::Gaming>().set_applied(false);
+                    self.automation.interrupt(ui);
                     self.client = None;
                     self.state = Value::Null;
                     self.caps = Value::Null;
@@ -321,6 +375,14 @@ impl Bridge {
             if packet["samples"].is_array() {
                 self.sampling = false;
                 self.sensors.packet(ui, &packet);
+                self.automation.temperatures(ui, self.sensors.pair());
+                if self.probe == "observing" {
+                    let status = self.checks.update(&crate::thermal::vendor_values(&packet));
+                    if self.sensor_status != status {
+                        self.sensor_status = status;
+                        self.render(ui);
+                    }
+                }
             }
             if packet["ok"].is_string() || packet["error"].is_string() {
                 self.busy = false;
@@ -349,6 +411,7 @@ impl Bridge {
                 self.poll(ui);
             }
         }
+        self.reconcile(ui);
     }
     fn update_games(&mut self, ui: &Dashboard, action: Intent, text: &str) {
         let mut games = self.games.clone();
@@ -405,6 +468,7 @@ pub fn attach(ui: &Dashboard) {
     let info = device.info(true);
     ui.set_device(info["model"].as_str().filter(|s| !s.is_empty()).unwrap_or("Windows").into());
     let inspect = flag("--inspect") || flag("--benchmark") || !flag("--managed");
+    crate::battery::attach(ui, &device, inspect);
     if !inspect && ui.get_triton_map() {
         ui.set_predator(i32::from(flag("--predator-key")));
     }
@@ -415,6 +479,8 @@ pub fn attach(ui: &Dashboard) {
         inspect,
         monitor: Default::default(),
         sensors: Default::default(),
+        checks: Default::default(),
+        sensor_status: "observing",
         client: None,
         state: Value::Null,
         caps: Value::Null,
@@ -458,9 +524,16 @@ pub fn attach(ui: &Dashboard) {
         if let Some(ui) = weak.upgrade() {
             ui.global::<crate::Play>().invoke_action(4);
             ui.invoke_reset_history();
+            ui.invoke_reset_battery();
             ui.set_turbo_ready(false);
             let mut b = state.borrow_mut();
             b.sensors.invalidate(&ui);
+            b.automation.interrupt(&ui);
+            if b.probe == "observing" {
+                b.checks = Default::default();
+                b.sensor_status = "sampling";
+                b.render(&ui);
+            }
             b.discard_sample = b.sampling;
             if let Some(client) = &b.client {
                 if b.live() {
@@ -518,7 +591,6 @@ pub fn attach(ui: &Dashboard) {
     });
     access::bind(ui, &bridge);
     automation::bind(ui, &bridge);
-    compatibility::attach(ui);
     let weak = ui.as_weak();
     ui.on_choose(move |row, n, text| {
         if let Some(ui) = weak.upgrade().filter(active) {

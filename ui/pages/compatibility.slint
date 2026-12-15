@@ -1,0 +1,183 @@
+import { Motion, Ink, Label, Action, Symbol, Spotlight } from "../components/components.slint";
+
+export struct Feature {title: string, status: string, found: bool}
+export struct DeviceSummary {series: string, model:string, identity: string, acer: bool, overview: [Feature], hardware: [Feature]}
+
+// A generic silhouette. This is branding, never a claim about a particular chassis.
+component Notebook inherits Rectangle {
+    in property <string> series;
+    in property <string> model;
+    private property <color> finish: series.starts-with("Nitro") ? #ff765e :
+        series.starts-with("ROG") ? #ff629e : series.starts-with("TUF") ? #ffc570 :
+        series.starts-with("Predator Helios") ? #ac98ff : series=="Predator Triton" ? #69dcff : glow;
+    in property <bool> lit;
+    in property <color> glow;
+    width: 120px; height: 100px;
+    private property <float> lift: lit && Motion.smooth ? 1 : 0;
+    animate lift {duration:Motion.glide; easing:ease-out;}
+    Rectangle {
+        width: 122px; height: 24px; y: 74px;
+        background: @radial-gradient(circle,root.glow.with-alpha(0.35),root.glow.with-alpha(0) 69%);
+    }
+    Rectangle {
+        width: 90px; height: 57px; y: 19px - 4px * root.lift;
+        border-width: 1px; border-color: #e4ecfcbb; border-radius: 5px;
+        background: @linear-gradient(145deg,#334363,#080f22 55%,#1d2240);
+        Rectangle {
+            width: parent.width - 6px; height: parent.height - 7px; border-radius: 3px;
+            background: @linear-gradient(145deg,#182035,root.finish.with-alpha(0.24),#0d162a);
+            for i in 3: Rectangle {
+                height: 1phx; width: 28px; y: 9px + 3px*i; x: 54px - 3px*i;
+                transform-rotation: -27deg; background: root.finish.with-alpha(0.46);
+            }
+            Image {source: @image-url("../../assets/icons/Wing.svg"); width: 32px; height: self.width; colorize:root.finish;}
+        }
+        Rectangle {
+            y: parent.height - 1px; width: 108px; height: 4px; border-radius: 2px;
+            background: @linear-gradient(90deg, #9aacc8, #fff 42%,#9fb5cf 44%,#9fb5cf 56%,#fff 58%,#9aacc8);
+        }
+        Rectangle {
+            y: parent.height + 2px; width: 100px; height: 2px;
+            background: @linear-gradient(90deg,root.finish.with-alpha(0),root.finish,root.finish.with-alpha(0));
+        }
+    }
+    Label {y:81px; height:18px; text:root.model; color:#f1f5ff; font-family:"Chakra Petch"; font-size:12px; font-weight:600;}
+}
+
+export component CompatibilityHeader inherits Rectangle {
+    in property <DeviceSummary> support;
+    in property <bool> fa;
+    in property <int> health;
+    in property <bool> busy;
+    in-out property <int> tab;
+    callback care();
+    callback review();
+    height: 180px;
+    private property <length> battery: clamp(self.width * 0.35,178px,287px);
+    hero := Rectangle {
+        width: parent.width - root.battery - 12px; height: 118px; y: 0px;
+        x: root.fa ? parent.width - self.width : 0px;
+        private property <color> glow: root.support.identity == "exact" ? #88e3cd : #f5ca87;
+        private property <bool> wide: self.width > 330px;
+        background: @linear-gradient(root.fa ? 240deg : 120deg, #11182a,#1a2945 58%,#35436a);
+        border-radius: 15px;
+        hover := TouchArea {}
+        Spotlight { active: hover.has-hover; px:hover.mouse-x; py:hover.mouse-y; tone:parent.glow; corner:15px; }
+        if self.wide: Rectangle {
+            width:130px; x:root.fa ? 6px : parent.width - self.width - 6px;
+            background:@radial-gradient(circle,#82c1fa29,#82c1fa00 70%);
+            for i in 3: Rectangle {
+                height: 1phx; width: 124px; y: 86px + i * 6px;
+                background: @linear-gradient(90deg,#97c9ff00,#97c9ff48,#97c9ff00);
+            }
+            Notebook {glow:hero.glow; lit:hover.has-hover; series:root.support.series; model:root.support.model;}
+        }
+        Rectangle {
+            width: parent.width - (parent.wide ? 145px : 32px); x:root.fa ? parent.width - self.width - 16px : 16px;
+            Label {
+                width: parent.width; height: 20px; y: 11px; color: hero.glow; font-size: 12px;
+                font-weight:600; letter-spacing: root.fa ? 0px : 1.1px;
+                horizontal-alignment: root.fa ? right : left;
+                text: root.support.identity == "exact" ? (root.fa ? "مدل شناسایی شد" : "EXACT MODEL") :
+                    root.support.identity == "family" ? (root.fa ? "فقط خانوادهٔ دستگاه" : "FAMILY ONLY") :
+                    (root.fa ? "مدل ناشناخته" : "UNKNOWN MODEL");
+            }
+            Label {
+                width: parent.width; height: 31px; y: 32px; color:#f6f9ff;
+                horizontal-alignment: root.fa ? right : left;
+                text:root.support.series; font-family:Ink.typeface; font-size:parent.width < 220px ? 18px : 21px; font-weight:600;
+            }
+            Action {
+                width: min(parent.width,164px); y: 73px; height: 31px;
+                x: root.fa ? parent.width - self.width : 0px;
+                background: self.hovered ? #ffffff38 : #ffffff1a; custom-content:true;
+                description: root.fa ? "بررسی گزارش" : "Review report";
+                Symbol {x:root.fa ? parent.width - 34px : 15px; source:@image-url("../../assets/icons/Analyze.svg"); width:16px; tone:#bddcfe;}
+                Label {width:parent.width - 42px; x:root.fa ? 4px : 38px; text:parent.description; color:#eff6ff; font-weight:600; horizontal-alignment:center;}
+                hit => {root.review();}
+            }
+        }
+    }
+    Rectangle {
+        width:root.battery; height:118px; y:0px; x:root.fa ? 0px : parent.width - self.width;
+        background: @linear-gradient(145deg,Ink.sage.with-alpha(0.12),Ink.sage.with-alpha(0.025));
+        border-color:Ink.sage.with-alpha(0.22); border-width:1phx; border-radius:15px;
+        Label {
+            width:parent.width - 30px; height:20px; y:11px; color:Ink.soft;
+            horizontal-alignment:root.fa ? right : left; text:root.fa ? "سلامت باتری" : "Battery health";
+        }
+        Label {
+            width:parent.width - 30px; height:32px; y:32px; font-weight:600; font-size:24px;
+            horizontal-alignment:root.fa ? right : left; color:Ink.white;
+            text:root.health < 0 && root.busy ? "…" : Ink.reading(root.health,false);
+        }
+        Rectangle {
+            x:root.fa ? 16px : parent.width - self.width - 16px; width:58px; height:21px; y:38px;
+            for i in 10: Rectangle {
+                width: 4px; height: 15px; border-radius:1.5px; x:(root.fa ? 9-i : i)*6px;
+                background: root.health >= (i+1)*10 ? Ink.sage : Ink.sage.with-alpha(0.15);
+                animate background {duration:Motion.glide;}
+            }
+        }
+        Action {
+            width:parent.width - 24px; height:31px; y:73px; custom-content:true;
+            description:root.fa ? "مراقبت از باتری" : "Smart Battery Care";
+            background:Ink.sage.with-alpha(self.hovered ? 0.18 : 0.1);
+            Label {text:parent.description; color:Ink.sage; font-weight:600;}
+            hit => {root.care();}
+        }
+    }
+    Rectangle {
+        height:38px; y:132px; border-radius:11px; background:Ink.canvas;
+        Rectangle {
+            height:32px; width:(parent.width - 6px)/3; border-radius:9px;
+            background:Ink.panel; border-color:Ink.gold.with-alpha(0.31); border-width:1phx;
+            x:3px + (root.fa ? 2 - root.tab : root.tab)*self.width;
+            animate x {duration: Motion.glide; easing: cubic-bezier(0.19,0.83,0.26,1);}
+        }
+        for item[i] in [root.fa ? "وضعیت" : "Status",root.fa ? "سخت‌افزار" : "Hardware",root.fa ? "کنترل‌ها" : "Controls"]: Action {
+            height:32px; width:(parent.width - 6px)/3; x:3px + (root.fa ? 2-i : i)*self.width;
+            label:item; primary:i==root.tab; with-icon: self.width>=145px;
+            glyph:[@image-url("../../assets/icons/Pulse.svg"),@image-url("../../assets/icons/Cpu.svg"),@image-url("../../assets/icons/Tune.svg")][i];
+            background:self.hovered ? Ink.gold.with-alpha(0.07) : transparent;
+            hit => {root.tab=i;}
+        }
+    }
+}
+
+export component SupportList inherits Rectangle {
+    in property <bool> fa;
+    in property <[Feature]> items;
+    height: items.length * 45px;
+    for item[i] in root.items: Rectangle {
+        height:45px; y:i*self.height;
+        hover := TouchArea {}
+        Spotlight { active:hover.has-hover; px:hover.mouse-x; py:hover.mouse-y; corner:9px; }
+        Label {
+            width:parent.width - 161px; x:root.fa ? 153px : 8px; color:Ink.soft;
+            horizontal-alignment:root.fa ? right : left; text:item.title; font-size:14px;
+        }
+        Rectangle {
+            width:140px; height:27px; border-radius:9px; x:root.fa ? 4px : parent.width - self.width - 4px;
+            private property <color> tone:item.found ? Ink.sage : Ink.dim;
+            background:self.tone.with-alpha(item.found ? 0.11 : 0.07);
+            Rectangle {width:6px; height:self.width; border-radius:3px; x:root.fa ? parent.width - 18px : 12px; background:parent.tone;}
+            Label {width:116px; x:root.fa ? 2px : 22px; color:parent.tone; text:item.status; font-size:12px; horizontal-alignment:center;}
+        }
+        Rectangle {height:1phx; y:parent.height - 1phx; background:Ink.edge.with-alpha(0.72);}
+    }
+}
+
+export component SupportNote inherits Rectangle {
+    in property <bool> fa;
+    in property <string> message;
+    height: 75px;
+    Rectangle {
+        height: 60px; y: 12px; border-radius: 12px; background: Ink.gold.with-alpha(0.065);
+        Symbol {x:root.fa ? parent.width - 34px : 14px; width:18px; tone:Ink.gold; source:@image-url("../../assets/icons/Info.svg");}
+        Label {
+            x:root.fa ? 14px : 44px; width:parent.width - 58px; height:56px; wrap:word-wrap;
+            horizontal-alignment:root.fa ? right : left; color:Ink.soft; text:root.message;
+        }
+    }
+}

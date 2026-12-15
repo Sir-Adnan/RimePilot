@@ -143,15 +143,16 @@ impl Session {
             self.hud = None;
             return;
         }
-        let mut values = stats.hud_values();
+        let compact = p.get_layout() == 1;
+        let mut values = stats.hud_values(compact);
+        let strip = if compact { [0; stats::STRIP] } else { stats.strip() };
         if matches!(p.get_status(), DENIED | CANCELLED) {
             values[0] = "LOCK".into();
         }
         if self.hud.is_none() {
             self.hud = hud::Hud::new().ok();
         }
-        let ok =
-            self.hud.as_mut().is_some_and(|hud| hud.show(window, p.get_corner(), p.get_layout() == 1, values).is_ok());
+        let ok = self.hud.as_mut().is_some_and(|hud| hud.show(window, p.get_corner(), compact, values, strip).is_ok());
         p.set_hud_error(!ok);
         if !ok {
             self.hud = None;
@@ -201,7 +202,7 @@ pub fn attach(ui: &Dashboard) -> Rc<RefCell<Session>> {
                 s.stop(&ui);
                 p.set_enabled(false);
             }
-            1 if ui.global::<Gaming>().get_mode() > 0 => {
+            1 if ui.global::<Gaming>().get_mode() > 0 && ui.global::<Gaming>().get_rules().row_count() > 0 => {
                 p.set_enabled(true);
             }
             2 if !inspect

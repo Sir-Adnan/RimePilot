@@ -1,0 +1,156 @@
+import { Motion, Ink, Label, Panel, Symbol, Spotlight } from "components.slint";
+import { CardHeading } from "instruments.slint";
+
+export global Power {
+    public pure function describe(fa:bool, ac:int, level:int, charging:bool) -> string {
+        return ac == 1 && charging ? (fa ? "در حال شارژ" : "Charging") :
+            ac == 1 && level == 100 ? (fa ? "شارژ کامل" : "Fully charged") :
+            ac == 1 ? (fa ? "متصل به برق" : "Plugged in") :
+            ac == 0 && level >= 0 && level <= 15 ? (fa ? "شارژ کم" : "Low battery") :
+            ac == 0 ? (fa ? "روی باتری" : "On battery") : (fa ? "منبع نامشخص" : "Power unknown");
+    }
+}
+
+// The gap at the bottom keeps zero and full visually distinct.
+component Arc inherits Path {
+    in property <float> amount: 1;
+    private property <angle> end: 125deg + 290deg * amount;
+    width: 100%; height: 100%; viewbox-width: 100; viewbox-height: 100;
+    stroke-width: self.width * 0.052; stroke-line-cap: round;
+    MoveTo {x: 25.3362; y: 85.2235;}
+    ArcTo {radius-x: 43; radius-y: 43; x: 50 + 43 * cos(root.end); y: 50 + 43 * sin(root.end); sweep: true; large-arc: root.amount > 180/290;}
+}
+
+component PowerDial inherits Rectangle {
+    in property <float> amount;
+    in property <color> tone;
+    in property <bool> plugged;
+    in property <bool> charging;
+    in property <bool> full;
+    in property <float> lift;
+    in property <float> pulse;
+    in property <float> pointer;
+    Rectangle {
+        width: 83%; height: self.width; border-radius: self.width / 2;
+        background: @radial-gradient(circle,root.tone.with-alpha(0.18 + root.pulse*0.14),root.tone.with-alpha(0) 69%);
+    }
+    Arc {stroke: Ink.edge;}
+    if amount > 0: Arc {
+        amount: root.amount;
+        stroke: @linear-gradient(125deg,root.tone.brighter(0.45),root.tone 76%);
+    }
+    // A small light pulses only on a real charge event, never on AC alone.
+    if root.pulse > 0 && root.amount > 0: Rectangle {
+        width: 14%; height: self.width;
+        private property <angle> a: 125deg + 290deg * root.amount;
+        x: parent.width * (0.5 + 0.43*cos(a)) - self.width/2;
+        y: parent.height * (0.5 + 0.43*sin(a)) - self.height/2;
+        background: @radial-gradient(circle,#fff.with-alpha(root.pulse),root.tone.with-alpha(0) 67%);
+    }
+    Rectangle {
+        width: 70%; height: self.width; border-radius: self.width/2;
+        background: @linear-gradient(145deg + root.pointer*24deg,root.tone.with-alpha(0.18),root.tone.with-alpha(0.035) 72%);
+        border-width: 1phx; border-color: root.tone.with-alpha(0.22);
+    }
+    cell := Rectangle {
+        width: 43%; height: parent.height * 0.268;
+        x: (parent.width - self.width)/2 - parent.width*0.022;
+        transform-scale: 1 + root.lift*0.06 + root.pulse*0.05;
+        border-radius: self.width*0.147;
+        private property <length> rim: max(1.7px,self.width*0.055);
+        border-width: rim; border-color: root.tone;
+        background: root.plugged ? @linear-gradient(138deg + root.pointer*26deg,root.tone.brighter(0.21),root.tone 80%) : transparent;
+        Rectangle {
+            x: parent.width + cell.rim * 0.6; width: cell.rim*1.17; height: parent.height*0.41;
+            border-radius: self.width/2; background: root.tone;
+        }
+        if root.plugged: Symbol {
+            width: parent.height * 0.78;
+            source: root.charging ? @image-url("../../assets/icons/Charge.svg") :
+                root.full ? @image-url("../../assets/icons/Check.svg") : @image-url("../../assets/icons/PowerPlug.svg");
+            tone: Ink.light ? white : #092421;
+            y: (parent.height - self.height)/2 - root.pulse*1.25px;
+        }
+        if !root.plugged && root.amount > 0: Rectangle {
+            x: cell.rim*2; width: (parent.width - 2*self.x)*root.amount; height: parent.height - self.x*2;
+            border-radius: min(self.width/2,cell.rim); background: root.tone;
+        }
+    }
+}
+
+export component Battery inherits Panel {
+    callback care();
+    in property <bool> fa;
+    in property <int> value;
+    in property <int> ac;
+    in property <bool> charging;
+    in property <bool> paused;
+    private property <bool> plugged: ac == 1;
+    private property <bool> full: plugged && value == 100 && !charging;
+    private property <bool> low: value >= 0 && value <= 15 && ac == 0;
+    in property <string> status;
+    accessible-role: button;
+    accessible-label: (fa ? "مراقبت از باتری" : "Smart Battery Care") + "  " + Ink.reading(value,false) + "  " + status;
+    accessible-action-default => {root.care();}
+    private property <length> inset: min(20px,self.width*0.052,self.height*0.075);
+    private property <color> tone: low ? (Ink.light ? #b43832 : #ff9487) : value < 0 && !plugged ? Ink.dim : Ink.sage;
+    private property <float> amount: clamp(value/100,0,1);
+    private property <bool> lit: hover.has-hover && !paused && Motion.smooth;
+    private property <float> lift: lit ? 1 : 0;
+    animate lift {duration:Motion.glide; easing:cubic-bezier(0.16,0.84,0.22,1);}
+    animate amount {duration: paused ? 0ms : Motion.smooth ? 680ms : Motion.glide; easing: ease-out;}
+    animate tone {duration:Motion.glide;}
+    // Finite animation. A stationary mouse must not keep the renderer awake.
+    private property <int> events;
+    private property <float> phase: events;
+    private property <float> pulse: paused || !Motion.smooth || !charging ? 0 : sin(180deg * clamp(events - phase,0,1));
+    animate phase {duration: Motion.smooth && !paused ? 1450ms : 0ms; easing: linear;}
+    changed charging => {if charging && !paused {events += 1;}}
+    changed lit => {if lit && charging {events += 1;}}
+    init => {if charging && !paused {events += 1;}}
+    cache-rendering-hint: Motion.smooth && !hover.has-hover && lift == 0 && pulse == 0;
+    background: @linear-gradient(fa ? 245deg : 115deg,Ink.panel.mix(tone,0.93),Ink.panel 66%);
+    border-color: keys.has-focus || hover.has-hover ? tone.with-alpha(0.62) : Ink.edge;
+    animate border-color {duration:Motion.fast;}
+    Spotlight {active: hover.has-hover && !root.paused; px: hover.mouse-x; py: hover.mouse-y; tone: root.tone;}
+    Rectangle {
+        width: parent.width - root.inset*2;
+        CardHeading {
+            y: root.inset; fa: root.fa; title: root.fa ? "مراقبت باتری" : "Battery Care"; tone: root.tone;
+            icon: root.charging ? @image-url("../../assets/icons/Charge.svg") : @image-url("../../assets/icons/Battery.svg");
+        }
+        HorizontalLayout {
+            height: 46px; spacing: 3px; alignment: root.fa ? end : start;
+            Label {font-family:Ink.typeface; text:root.value<0 ? "—" : root.value; font-size:min(44px,root.width*0.126); color:Ink.white; font-weight:600; letter-spacing:-1px;}
+            if root.value>=0: Label {text:"%"; font-size:17px; color:root.tone; font-weight:600;}
+        }
+        Rectangle {
+            height: 26px; width: min(127px,parent.width * 0.55);
+            x: root.fa ? parent.width - self.width : 0px;
+            y: parent.height - root.inset - self.height;
+            border-radius: 9px; background: root.tone.with-alpha(0.095);
+            Symbol {
+                x: root.fa ? parent.width - self.width - 8px : 8px; width: 15px; tone: root.tone;
+                source: root.charging ? @image-url("../../assets/icons/Charge.svg") : root.plugged ?
+                    @image-url("../../assets/icons/PowerPlug.svg") : @image-url("../../assets/icons/Battery.svg");
+            }
+            Label {x: root.fa ? 3px : 25px; width:parent.width - 28px; horizontal-alignment:center;
+                text:root.status; color:root.tone; font-size:12px; font-weight:600;}
+        }
+        PowerDial {
+            width: min(parent.width*0.455,root.height*0.75,186px); height: self.width;
+            x: root.fa ? 0 : parent.width - self.width;
+            y: (parent.height - self.height)*0.63;
+            amount: root.amount; tone: root.tone; plugged: root.plugged;
+            charging: root.charging; full: root.full; pulse: root.pulse; lift: root.lift;
+            pointer: root.lift > 0 ? clamp(hover.mouse-x/root.width*2 - 1,-1,1)*root.lift : 0;
+        }
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text==Key.Return || e.text==" " {root.care(); return accept;}
+            return reject;
+        }
+    }
+    hover := TouchArea {mouse-cursor: pointer; clicked => {root.care();}}
+}

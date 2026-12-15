@@ -5,21 +5,28 @@ export struct Heat {
     cpu-duty: int, gpu-duty: int, third-duty: int, windows: bool,
 }
 
-component Rotor inherits Rectangle {
+export component Rotor inherits Rectangle {
     in property <int> duty;
     in property <int> rpm;
     in property <bool> paused;
     // Slow the real tachometer down for legibility. Rebase at the old
     // angle before every speed change so the blades never jump backwards.
     private property <int> target: !paused && Motion.smooth ? clamp(rpm,0,8000) : 0;
-    private property <int> speed;
+    private property <float> speed;
+    private property <float> from-speed;
     private property <duration> epoch;
     private property <angle> origin;
-    private property <angle> rotation: origin + (speed > 0 ?
-        mod((animation-tick() - epoch) / 1ms * (speed / 5000000),1) * 360deg : 0deg);
+    // Integrate a 320 ms speed ramp analytically. No per-frame timers or
+    // Euler accumulation. Freeze at once when covered or the signal is lost.
+    private property <float> elapsed: speed > 0 ? (animation-tick() - epoch) / 1ms : 0;
+    private property <float> ramp: min(1,elapsed/320);
+    private property <float> current: from-speed + (speed - from-speed)*ramp;
+    private property <angle> rotation: origin + mod((speed*elapsed + (from-speed - speed)*160*ramp*(2 - ramp))/5000000,1)*360deg;
     function sync-speed() {
+        let start = current;
         origin = mod(rotation / 1deg,360) * 1deg;
         epoch = animation-tick();
+        from-speed = target == 0 ? 0 : start;
         speed = target;
     }
     init => {sync-speed();}
@@ -30,12 +37,13 @@ component Rotor inherits Rectangle {
     private property <float> amount: max(0, duty) / 100;
     animate amount {duration: Motion.glide;}
     Rectangle {
-        width: 106%; height: self.width; y: parent.height * 0.008;
-        background: @radial-gradient(circle,#03081565 49%, #03081500 70%);
+        width: 115%; height: self.width; y: -parent.height * 0.035;
+        background: @radial-gradient(circle,#03081578 45%, #03081500 70%);
     }
     Image {
-        source: @image-url("../../assets/icons/Blades.svg"); width: 100%; height: 100%;
-        transform-rotation: root.rotation + (root.rpm <= 0 ? root.lift * 22deg : 0deg);
+        source: Motion.smooth ? Motion.impeller() : @image-url("../../assets/icons/Blades.svg");
+        width: 100%; height: 100%;
+        transform-rotation: root.rotation;
     }
     // The light and housing are fixed in the world while the impeller turns.
     Rectangle {
@@ -47,11 +55,15 @@ component Rotor inherits Rectangle {
         }
     }
     Rectangle {
-        width: 23%; height: self.width; border-radius: self.width/2;
+        width: 26%; height: self.width; border-radius: self.width/2;
         background: @linear-gradient(145deg + root.pointer*28deg,#737f97,#182236 42%,#080e1a 73%,root.tone.with-alpha(0.7));
         Rectangle {
-            width: 81%; height: self.width; border-radius: self.width/2;
-            background: @radial-gradient(circle,#253047,#090e19 69%);
+            width: 82%; height: self.width; border-radius: self.width/2;
+            background: @linear-gradient(154deg,#374356,#0d1321 61%,#171d2b);
+            Rectangle {
+                width: 80%; height: self.width; border-radius: self.width/2;
+                background: @radial-gradient(circle,root.tone.with-alpha(0.33 + root.lift*0.25),root.tone.with-alpha(0) 69%);
+            }
         }
     }
     if root.lift > 0: Rectangle {
@@ -59,6 +71,10 @@ component Rotor inherits Rectangle {
         x: (parent.width - self.width) * (0.5 + root.pointer * 0.39);
         y: parent.height * 0.1;
         background: @radial-gradient(circle,#deecff.with-alpha(0.29 * root.lift),#deecff00 68%);
+    }
+    Rectangle {
+        width: 85%; height:self.width; border-radius:self.width/2;
+        border-width: 1phx; border-color: #bacdec66;
     }
     // Share the full ring. In a live session update only the highlighted prefix.
     Rectangle {
@@ -83,8 +99,12 @@ export component ThermalCard inherits Panel {
     in property <int> rpm;
     in property <int> duty;
     in property <bool> paused;
+    in property <int> load: -1;
+    in property <bool> windows;
     callback open();
-    cache-rendering-hint: Motion.smooth && (root.paused || root.rpm <= 0) && !hot.has-hover && lift == 0;
+    private property <bool> usage: !gpu && value < 0 && load >= 0;
+    private property <bool> has-rpm: rpm >= 0;
+    private property <string> title: gpu ? "GPU" : usage ? (fa ? "بار پردازنده" : "CPU load") : "CPU";
     private property <length> inset: clamp(self.width * 0.045, 15px, 28px);
     private property <length> split: self.height * 0.72;
     private property <color> accent: gpu ? Ink.rose : Ink.gold;
@@ -97,13 +117,14 @@ export component ThermalCard inherits Panel {
     Rectangle {
         height: root.split; y: 0px; width: parent.width - root.inset * 2;
         Rotor {
-            width: min(parent.width * 0.32, parent.height * 0.8, 154px); height: self.width;
+            cache-rendering-hint: Motion.smooth && (root.paused || root.rpm <= 0) && lift == 0;
+            width: min(parent.width * 0.32, parent.height * 0.84, 164px); height: self.width;
             x: root.fa ? 0 : parent.width - self.width;
             paused: root.paused; rpm: root.rpm;
             lift: Motion.smooth ? root.lift : 0;
-            pointer: Motion.smooth && hot.has-hover ? (hot.mouse-x / root.width - 0.5) * 2 * root.lift : 0;
+            pointer: Motion.smooth && root.lift > 0 ? clamp(hot.mouse-x / root.width * 2 - 1,-1,1) * root.lift : 0;
             tone: Ink.light ? root.accent.mix(#fff,0.47) : root.accent; duty: root.duty;
-            transform-scale: 1 + root.lift * 0.034;
+            y: (parent.height - self.height)/2 - 2px * root.lift;
         }
         Rectangle {
             y: parent.height * 0.18; height: 23px;
@@ -111,40 +132,42 @@ export component ThermalCard inherits Panel {
                 x: root.fa ? parent.width - self.width : 0; source: root.gpu ? @image-url("../../assets/icons/Gpu.svg") : @image-url("../../assets/icons/Cpu.svg"); tone: root.accent; width: 19px;
             }
             Label {
-                x: root.fa ? 0 : 28px; width: parent.width - 28px; text: root.gpu ? "GPU" : "CPU"; font-family: Ink.typeface;
+                x: root.fa ? 0 : 28px; width: parent.width - 28px; text: root.title; font-family: Ink.typeface;
                 horizontal-alignment: root.fa ? right : left; color: Ink.white; font-size: 15px; font-weight: 600;
             }
         }
-        if root.value < 0: Label {
+        if root.value < 0 && !root.usage: Label {
             width: parent.width * 0.65; x: root.fa ? parent.width - self.width : 0px;
             horizontal-alignment: root.fa ? right : left; color: Ink.dim;
             y: parent.height * 0.45; height: parent.height * 0.33;
             font-size: 14px; text: root.fa ? "دما در دسترس نیست" : "Temperature unavailable";
         }
-        if root.value >= 0: HorizontalLayout {
-            y: parent.height * 0.36; height: parent.height * 0.51; spacing: 4px;
+        if root.value >= 0 || root.usage: HorizontalLayout {
+            y: parent.height * 0.36; height: parent.height * 0.51; spacing: 3px;
             alignment: root.fa ? end : start;
             Label {
-                text: root.value; font-family: Ink.typeface;
+                text: root.usage ? root.load : root.value; font-family: Ink.typeface;
                 color: Ink.white; font-size: min(53px, root.split * 0.365); font-weight: 600; letter-spacing: -1.4px;
             }
             Rectangle {
-                width: 35px;
-                Label {y: parent.height * 0.13; height: parent.height * 0.45; text: "°C"; color: Ink.dim; font-weight: 600; font-size: min(21px, root.split * 0.17);}
+                width: root.usage ? 20px : 30px;
+                Label {x: 0px; y: parent.height * 0.13; height: parent.height * 0.45; text: root.usage ? "%" : "°C"; color: Ink.dim; font-weight: 600; font-size: min(21px, root.split * 0.17);}
             }
         }
     }
     Rectangle {
         y: root.split; height: parent.height - self.y; width: parent.width - root.inset * 2;
         Rectangle {height: 1px; y: 0px; background: @linear-gradient(90deg,Ink.edge,root.accent.with-alpha(0.22),Ink.edge);}
-        Symbol {x: root.fa ? parent.width - self.width : 0; width: 16px; tone: root.accent; source: @image-url("../../assets/icons/Fan.svg");}
+        Symbol {x: root.fa ? parent.width - self.width : 0; width: 16px; tone: root.accent; source: !root.has-rpm ? @image-url("../../assets/icons/Thermal.svg") : @image-url("../../assets/icons/Fan.svg");}
         Label {
             width: parent.width - 23px; x: root.fa ? 0px : 23px; horizontal-alignment: root.fa ? right : left;
-            text: root.fa ? (root.gpu ? "فن گرافیک" : "فن پردازنده") : (root.gpu ? "GPU fan" : "CPU fan");
+            text: !root.has-rpm ? (root.fa ? "دما" : "Temperature") : root.fa ? (root.gpu ? "فن گرافیک" : "فن پردازنده") : (root.gpu ? "GPU fan" : "CPU fan");
         }
         Label {
             width: parent.width; color: Ink.soft; font-weight: 600; horizontal-alignment: root.fa ? left : right;
-            font-family: Ink.typeface; text: (root.rpm < 0 ? "—" : root.rpm) + " RPM" + (root.duty < 0 ? "" : "  ·  " + root.duty + "%");
+            font-family: Ink.typeface; text: !root.has-rpm ?
+                (root.value < 0 ? (root.fa ? "بدون داده" : "No reading") : root.windows ? "Windows" : (root.fa ? "حسگر دستگاه" : "Device sensor")) :
+                root.rpm + " RPM" + (root.duty < 0 ? "" : "  ·  " + root.duty + "%");
         }
     }
     hot := TouchArea {mouse-cursor: pointer; clicked => {root.open();}}
@@ -164,82 +187,5 @@ export component CardHeading inherits Rectangle {
     Label {
         width: parent.width - 40px; x: root.fa ? 0 : 40px; horizontal-alignment: root.fa ? right : left;
         text: root.title; font-family: Ink.heading(root.fa); font-size: Ink.gaming && root.fa ? 16px : 14px; color: Ink.white; font-weight: Ink.gaming && root.fa ? 400 : 600;
-    }
-}
-
-component Arc inherits Path {
-    in property <float> amount: 1;
-    private property <angle> end: 135deg + 270deg * amount;
-    width: 100%; height: 100%; viewbox-width: 100; viewbox-height: 100;
-    stroke-width: self.width * 0.063; stroke-line-cap: round;
-    MoveTo {x: 23.13; y: 76.87;}
-    ArcTo {radius-x: 38; radius-y: 38; x: 50 + 38 * cos(root.end); y: 50 + 38 * sin(root.end); sweep: true; large-arc: root.amount > 0.666667;}
-}
-
-export component Battery inherits Panel {
-    in property <bool> fa;
-    in property <int> value;
-    in property <int> ac;
-    in property <bool> charging;
-    in property <bool> paused;
-    // A charge event gets a full pulse. Hover reactivates the effect.
-    fresh := Timer {interval: 2600ms; running: false; triggered => {self.running=false;}}
-    init => {if charging && Motion.smooth {fresh.restart();}}
-    changed charging => {if charging && Motion.smooth {fresh.restart();}}
-    private property <bool> shining: Motion.smooth && !paused && charging && (fresh.running || hover.has-hover);
-    cache-rendering-hint: Motion.smooth && !shining && !hover.has-hover;
-    private property <duration> pulse-start;
-    changed shining => {if shining {pulse-start=animation-tick();}}
-    private property <float> pulse: shining ? 0.5 - 0.5 * cos(360deg * mod((animation-tick() - pulse-start) / 1ms, 2600) / 2600) : 0;
-    animate tone {duration:Motion.glide;}
-    border-color: hover.has-hover ? tone.with-alpha(0.6) : Ink.edge;
-    animate border-color {duration: Motion.fast;}
-    Spotlight {active: hover.has-hover && !root.paused; px: hover.mouse-x; py: hover.mouse-y; tone: root.tone;}
-    hover := TouchArea {}
-    private property <length> inset: min(22px, self.width * 0.052);
-    private property <float> amount: max(value,0) / 100;
-    private property <color> tone: value < 0 ? Ink.dim : value <= 15 && ac == 0 ? #cd4b49 : Ink.sage;
-    animate amount {duration: Motion.smooth ? 640ms : Motion.glide; easing: ease-out;}
-    background: @linear-gradient(fa ? 245deg : 115deg, Ink.panel.mix(tone,0.94), Ink.panel 55%);
-    Rectangle {
-        width: parent.width - root.inset * 2;
-        CardHeading {y: root.inset; fa: root.fa; title: root.fa ? "باتری" : "Battery"; tone: root.tone; icon: @image-url("../../assets/icons/Battery.svg");}
-        HorizontalLayout {
-            height: 56px; spacing: 2px; alignment: root.fa ? end : start;
-            Label { font-family: Ink.typeface; text: root.value < 0 ? "—" : root.value; font-size: min(43px,root.width * 0.118); color: Ink.white; font-weight: 600; letter-spacing: -1px; }
-            Label { text: "%"; font-size: 17px; color: root.tone; font-weight: 600;}
-        }
-        Label {
-            width: 100%; y: parent.height - root.inset - 23px; height: 20px;
-            horizontal-alignment: root.fa ? right : left;
-            text: root.charging ? (root.fa ? "در حال شارژ" : "Charging") : root.ac == 1 ? (root.fa ? "متصل به برق" : "Plugged in") : root.ac == 0 ? (root.fa ? "روی باتری" : "On battery") : "—";
-        }
-        Rectangle {
-            width: min(parent.width * 0.47,root.height * 0.78,199px); height: self.width;
-            x: root.fa ? 0 : parent.width - self.width; y: (parent.height - self.height) * 0.57;
-            Image {source: @image-url("../../assets/icons/Scale.svg"); colorize: root.tone; width: 100%; height: 100%;}
-            Arc {stroke: Ink.edge;}
-            if root.amount > 0: Arc {amount: root.amount;
-                stroke: @linear-gradient(125deg,root.tone.brighter(0.52),root.tone 72%);}
-            if root.ac == 1: Rectangle {
-                width: 66%; height: self.width; border-radius: self.width / 2;
-                background: @radial-gradient(circle, root.tone.with-alpha(0.19 + root.pulse*0.13),root.tone.with-alpha(0.015));
-                Rectangle {
-                    width: parent.width * (0.73 + 0.12 * root.pulse); height: self.width; border-radius: self.width / 2;
-                    border-color: root.tone.with-alpha(0.26 - root.pulse * 0.19); border-width: 1px;
-                }
-                Rectangle {
-                    width: 66%; height: self.width; border-radius: self.width / 2;
-                    background: @linear-gradient(140deg,root.tone.brighter(0.37),root.tone);
-                    Symbol {width: parent.width * 0.64; source: @image-url("../../assets/icons/PowerPlug.svg"); tone: Ink.light ? #fff : #0e2423;}
-                }
-            }
-
-            if root.ac != 1: Rectangle {
-                width: 33%; height: parent.height * 0.215; border-width: 2px; border-color: root.tone; border-radius: 5px;
-                Rectangle {width: 6%; height: 46%; x: parent.width + 2px; background: root.tone; border-radius: 2px;}
-                Rectangle {x: 4px; height: parent.height - 8px; width: (parent.width - 8px) * root.amount; background: root.tone; border-radius: 2px;}
-            }
-        }
     }
 }

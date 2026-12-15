@@ -4,6 +4,7 @@ use rimepilot_hardware::{
     status_report, wmi,
 };
 use std::process::ExitCode;
+pub(crate) mod validation;
 pub fn identify() -> ExitCode {
     println!("{}", Device::detect().info(true));
     ExitCode::SUCCESS

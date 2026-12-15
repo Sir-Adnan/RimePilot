@@ -1,7 +1,7 @@
 # Firmware interface
 
-Everything RimePilot does goes through WMI methods that the laptop's BIOS exposes to Windows
-in the `ROOT\WMI` namespace. This page documents the calls as decoded and verified on a
+The Acer gaming controller uses WMI methods that the laptop's BIOS exposes to Windows
+in the `ROOT\WMI` namespace. This page documents those calls as decoded and verified on a
 **Predator Triton 500 (PT515-51), BIOS V1.13**. It is written for developers of RimePilot and
 of other tools. The encodings live in [`crates/core/src/protocol.rs`](../crates/core/src/protocol.rs).
 
@@ -157,7 +157,7 @@ on; the button keeps working either way.
 ## Not supported on the PT515-51
 
 All of these were probed read-only:
-- battery health / calibration (`BatteryControl`);
+- firmware charge limiting and calibration (`BatteryControl`). The PT515-51 V1.13 status query returned a zero function mask and return code 1. Windows still reports capacities for [Smart Battery Care](battery-care.md). The separate battery policy adapter has its own model list and no calibration operation.
 - `GetGamingFanTable` (status 1);
 - `GetGamingLEDBehavior` / `GetGamingLEDColor` (status 1; no extra LEDs);
 - misc indexes 7–16;

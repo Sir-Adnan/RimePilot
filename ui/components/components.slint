@@ -5,9 +5,10 @@ export global Motion {
     in-out property <bool> launched;
     in-out property <Wave> wave;
     in-out property <image> texture;
-    pure callback stroke(string,int,int,float,int,int,color) -> image;
+    pure callback stroke(string,string,int,int,float,int,int,color) -> image;
     pure callback ribbon(int,int,float,color) -> image;
     pure callback duty-ring(int) -> string;
+    pure callback impeller() -> image;
     in-out property <int> quality;
     out property <bool> smooth: quality == 0;
     out property <duration> fast: smooth ? 205ms : quality == 1 ? 95ms : 0ms;
@@ -66,30 +67,35 @@ export component Spotlight inherits Rectangle {
     // Interpolate intensity only. Restarting a position tween on every event
     // can leave the light stationary for most of a long sweep.
     if light > 0: Rectangle {
-        clip: true; border-radius: root.corner;
-        private property <length> cx: Motion.smooth ? clamp(root.px,0px,self.width) : self.width / 2;
-        private property <length> cy: Motion.smooth ? clamp(root.py,0px,self.height) : self.height / 2;
+        clip: root.corner > 0px; border-radius: root.corner;
+        // A rounded clip allocates a layer around its children's bounds.
+        // Bound both moving gradients with one fixed, rectangular scissor.
         Rectangle {
-            x: parent.cx - self.width / 2; y: parent.cy - self.height / 2;
-            width: root.small ? min(120px,parent.width * 1.65) : min(324px,parent.width * 1.1);
-            height: self.width;
-            background: @radial-gradient(circle,root.tone.with-alpha(root.light * (root.small ? 0.105 : (Ink.light ? 0.055 : 0.092))),
-                root.tone.with-alpha(root.light * 0.035) 29%,root.tone.with-alpha(0) 70%);
-        }
-        // A broad shadow opposite the light gives depth without a blur pass
-        // or a separate surface the size of the application window.
-        if !root.small && Motion.smooth: Rectangle {
-            x: parent.width - parent.cx - self.width/2; y: parent.height - parent.cy - self.height/2;
-            width: min(354px,parent.width * 1.12); height: self.width;
-            background: @radial-gradient(circle,#08091c.with-alpha(root.light * (Ink.light ? 0.021 : 0.082)),#08091c00 69%);
-        }
-        if !root.small && Motion.smooth: Rectangle {
-            width: min(parent.width * 0.7,168px); x: parent.cx - self.width/2;
-            private property <float> depth: parent.cy / max(1px,parent.height);
-            for edge in 2: Rectangle {
-                height: 1px; y: edge == 0 ? 0px : parent.height - self.height;
-                background: @linear-gradient(90deg,root.tone.with-alpha(0),
-                    root.tone.with-alpha(root.light * 0.58 * (edge == 0 ? 1 - parent.depth : parent.depth)),root.tone.with-alpha(0));
+            clip: true;
+            private property <length> cx: Motion.smooth ? clamp(root.px,0px,self.width) : self.width / 2;
+            private property <length> cy: Motion.smooth ? clamp(root.py,0px,self.height) : self.height / 2;
+            Rectangle {
+                x: parent.cx - self.width / 2; y: parent.cy - self.height / 2;
+                width: root.small ? min(120px,parent.width * 1.65) : min(324px,parent.width * 1.1);
+                height: self.width;
+                background: @radial-gradient(circle,root.tone.with-alpha(root.light * (root.small ? 0.105 : (Ink.light ? 0.055 : 0.092))),
+                    root.tone.with-alpha(root.light * 0.035) 29%,root.tone.with-alpha(0) 70%);
+            }
+            // A broad shadow opposite the light gives depth without a blur pass
+            // or a separate surface the size of the application window.
+            if !root.small && Motion.smooth: Rectangle {
+                x: parent.width - parent.cx - self.width/2; y: parent.height - parent.cy - self.height/2;
+                width: min(354px,parent.width * 1.12); height: self.width;
+                background: @radial-gradient(circle,#08091c.with-alpha(root.light * (Ink.light ? 0.021 : 0.082)),#08091c00 69%);
+            }
+            if !root.small && Motion.smooth: Rectangle {
+                width: min(parent.width * 0.7,168px); x: parent.cx - self.width/2;
+                private property <float> depth: parent.cy / max(1px,parent.height);
+                for edge in 2: Rectangle {
+                    height: 1px; y: edge == 0 ? 0px : parent.height - self.height;
+                    background: @linear-gradient(90deg,root.tone.with-alpha(0),
+                        root.tone.with-alpha(root.light * 0.58 * (edge == 0 ? 1 - parent.depth : parent.depth)),root.tone.with-alpha(0));
+                }
             }
         }
     }
@@ -145,7 +151,8 @@ export component Action inherits Rectangle {
     accessible-role: button;
     accessible-label: description;
     accessible-action-default => { root.trigger(root.width/2); }
-    private property <color> fg: filled && !tap.pressed ? (Ink.light ? #fff : #2b1b0f) : tap.has-hover ? (danger ? #fff : Ink.white) : primary ? Ink.gold : Ink.soft;
+    private property <color> fg: foreground;
+    in property <color> foreground: filled && !tap.pressed ? (Ink.light ? #fff : #2b1b0f) : tap.has-hover ? (danger ? #fff : Ink.white) : primary ? Ink.gold : Ink.soft;
     animate fg {duration: Motion.fast; easing: ease-out;}
     Spotlight {
         active: tap.has-hover && root.available && !root.danger;
@@ -164,7 +171,8 @@ export component Action inherits Rectangle {
         alignment: center; spacing: 7px;
         if !root.custom-content && (root.label == "" || root.with-icon): Rectangle {
             width: root.icon-size;
-            Symbol { width: root.icon-size; source: root.glyph; tone: root.fg;
+            // A stable tint avoids rasterizing the same SVG on every hover frame.
+            Symbol { width: root.icon-size; source: root.glyph; tone: root.foreground;
                 transform-scale: Motion.smooth && root.hovered ? 1.09 : 1;
                 animate transform-scale {duration:Motion.fast; easing:ease-out;} }
         }
@@ -216,10 +224,11 @@ export component PlotStroke inherits Image {
     in property <int> span: 1000;
     in property <int> maximum;
     in property <string> commands;
+    in property <string> area;
     in property <color> tone;
     private property <physical-length> w: settled;
     private property <physical-length> h: plot-height;
     private property <physical-length> pixel: 1px;
     image-fit: fill;
-    source: Motion.stroke(commands,round(w / 1phx),round(h / 1phx),pixel / 1phx,span,maximum,tone);
+    source: Motion.stroke(commands,area,round(w / 1phx),round(h / 1phx),pixel / 1phx,span,maximum,tone);
 }

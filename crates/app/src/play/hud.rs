@@ -1,4 +1,5 @@
 //! A tiny click-through tool window. Only draw when data or placement changes.
+use super::stats::STRIP;
 use windows::{
     core::{w, Owned, Result, PWSTR},
     Win32::{
@@ -39,6 +40,7 @@ struct Picture {
     position: POINT,
     size: SIZE,
     values: [String; 6],
+    strip: [u8; STRIP],
 }
 pub struct Hud {
     hwnd: HWND,
@@ -78,7 +80,14 @@ impl Hud {
             }
         }
     }
-    pub fn show(&mut self, game: HWND, corner: i32, compact: bool, values: [String; 6]) -> Result<()> {
+    pub fn show(
+        &mut self,
+        game: HWND,
+        corner: i32,
+        compact: bool,
+        values: [String; 6],
+        strip: [u8; STRIP],
+    ) -> Result<()> {
         let mut area = RECT::default();
         let mut position = POINT::default();
         unsafe {
@@ -86,7 +95,7 @@ impl Hud {
             ClientToScreen(game, &mut position).ok()?;
             let dpi = GetDpiForWindow(game).clamp(96, 288) as i32;
             let unit = |x: i32| (dpi * x + 48) / 96;
-            let size = SIZE { cx: unit(224), cy: unit(if compact { 56 } else { 96 }) };
+            let size = SIZE { cx: unit(224), cy: unit(if compact { 56 } else { 118 }) };
             let margin = unit(14);
             if area.right < size.cx + 2 * margin || area.bottom < size.cy + 2 * margin || GetForegroundWindow() != game
             {
@@ -95,7 +104,7 @@ impl Hud {
             }
             position.x += if corner & 1 == 0 { margin } else { area.right - size.cx - margin };
             position.y += if corner & 2 == 0 { margin } else { area.bottom - size.cy - margin };
-            let pic = Picture { position, size, values };
+            let pic = Picture { position, size, values, strip };
             if self.last.as_ref() == Some(&pic) {
                 return Ok(());
             }
@@ -129,7 +138,7 @@ impl Hud {
                 return Err(windows::core::Error::from_thread());
             }
             let old = SelectObject(dc, bitmap.into());
-            draw(dc, unit, compact, &pic.values);
+            draw(dc, unit, compact, pic);
             let blend = BLENDFUNCTION { SourceConstantAlpha: 239, ..Default::default() };
             let result = UpdateLayeredWindow(
                 self.hwnd,
@@ -156,18 +165,30 @@ impl Hud {
         Ok(())
     }
 }
-fn draw(dc: HDC, u: impl Fn(i32) -> i32, compact: bool, v: &[String; 6]) {
+fn draw(dc: HDC, u: impl Fn(i32) -> i32, compact: bool, pic: &Picture) {
+    let v = &pic.values;
     let rect = |x, y, w, h| RECT { left: u(x), top: u(y), right: u(x + w), bottom: u(y + h) };
+    // The memory DC owns this stock brush. No per-bar GDI allocation.
+    let brush = unsafe { HBRUSH(GetStockObject(DC_BRUSH).0) };
     let paint = |bounds: RECT, tone| unsafe {
-        let brush = CreateSolidBrush(COLORREF(tone));
+        SetDCBrushColor(dc, COLORREF(tone));
         FillRect(dc, &bounds, brush);
-        let _ = DeleteObject(brush.into());
     };
-    paint(rect(0, 0, 224, 96), 0x241914);
-    paint(rect(0, 10, 3, 36), 0xf3dc84);
-    paint(rect(111, 11, 1, 34), 0x584135);
+    paint(rect(0, 0, 224, 118), 0x211712);
+    paint(rect(16, 0, 80, 2), 0xc3eb89);
+    paint(rect(128, 0, 80, 2), 0xffbda9);
+    paint(rect(111, 10, 1, 35), 0x493327);
     if !compact {
-        paint(rect(12, 55, 200, 1), 0x584135);
+        paint(rect(12, 54, 200, 20), 0x160f0c);
+        for (i, &ms) in pic.strip.iter().enumerate() {
+            let x = 17 + 6 * i as i32;
+            if ms == 0 {
+                paint(rect(x, 71, 4, 1), 0x554437);
+                continue;
+            }
+            let h = ((i32::from(ms) * 16 + 25) / 50).max(2);
+            paint(rect(x, 72 - h, 4, h), if ms >= 34 { 0x86b3ff } else { 0xe5a992 });
+        }
     }
     unsafe {
         SetBkMode(dc, TRANSPARENT);
@@ -202,13 +223,14 @@ fn draw(dc: HDC, u: impl Fn(i32) -> i32, compact: bool, v: &[String; 6]) {
         SelectObject(dc, old);
         let _ = DeleteObject(font.into());
     };
-    text(22, 650, &[(rect(3, 3, 108, 30), &v[0], 0xf3dc84), (rect(113, 3, 108, 30), &v[1], 0xffc7d7)]);
-    text(11, 600, &[(rect(3, 30, 108, 20), "FPS", 0xefe3d5), (rect(113, 30, 108, 20), "FRAME  ·  ms", 0xefe3d5)]);
+    let font_size = if v[0].len() > 6 { 20 } else { 24 };
+    text(font_size, 650, &[(rect(3, 4, 108, 30), &v[0], 0xc3eb89), (rect(113, 4, 108, 30), &v[1], 0xffcfbf)]);
+    text(11, 600, &[(rect(3, 31, 108, 20), "FPS", 0xefe3d5), (rect(113, 31, 108, 20), "FRAME  ·  ms", 0xefe3d5)]);
     if !compact {
         let labels = ["CPU", "RAM", "CPU °C", "GPU °C"];
         let cells = |i: usize, y| rect(4 + 54 * i as i32, y, 54, 18);
-        text(10, 500, &std::array::from_fn::<_, 4, _>(|i| (cells(i, 56), labels[i], 0xd4bbaa)));
-        text(14, 600, &std::array::from_fn::<_, 4, _>(|i| (cells(i, 72), v[i + 2].as_str(), 0xfff9fa)));
+        text(10, 500, &std::array::from_fn::<_, 4, _>(|i| (cells(i, 76), labels[i], 0xd4bbaa)));
+        text(14, 600, &std::array::from_fn::<_, 4, _>(|i| (cells(i, 92), v[i + 2].as_str(), 0xfff9fa)));
     }
 }
 
@@ -224,7 +246,8 @@ fn nonactivating_window_lifecycle() {
     for compact in [true, false] {
         let pic = Picture {
             position: POINT::default(),
-            size: SIZE { cx: 280, cy: if compact { 70 } else { 120 } },
+            size: SIZE { cx: 280, cy: if compact { 70 } else { 148 } },
+            strip: std::array::from_fn(|i| (i * 3 % 51) as u8),
             values: ["120", "8.3", "30%", "60%", "77", "64"].map(str::to_string),
         };
         hud.paint(&pic, 120, compact).unwrap();

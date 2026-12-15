@@ -1,5 +1,26 @@
 # RimePilot
 
+## 0.3.3 · 2026-12-15
+
+[Release notes](docs/releases/v0.3.3.md) · [Compatibility](docs/device-support.md) · [Upgrade guide](docs/installation.md)
+
+### Added
+
+- Smart Battery Care with energy history, estimated health, charge reminders and separate firmware checks on eligible Acer laptops.
+- Smart Profiles 2.0 with game, battery and temperature rules. Preview works independently of hardware control.
+- A bilingual compatibility panel, a filtered local report and 25 exact model profiles across Acer and ASUS.
+- Chart comparisons, a frame-time strip for the detailed gaming overlay, placement preview and three dashboard layouts.
+
+### Changed
+
+- Refined Smooth motion, fan shading, keyboard previews, battery indicators and Theme Studio. Shared chart textures reduce work during pointer movement.
+- Added repeatable motion comparisons and a read-only sensor check for the PT515-51.
+
+### Fixed
+
+- Verify all three fan modes during profile changes and recovery. Confirm Turbo state before reporting success.
+- Distinguish missing telemetry from zero and show Windows readings when vendor data is unavailable.
+
 ## 0.3.2 · 2026-12-14
 
 - Consolidated the Windows application into one six-package Rust workspace. The root build now runs the same Slint desktop as the MSI and portable ZIP.

@@ -15,6 +15,8 @@ fn utility(exe: &str) -> Option<&'static str> {
         ("PSSvc.exe", "PredatorSense"),
         ("PredatorSense.exe", "PredatorSense"),
         ("NitroSense.exe", "NitroSense"),
+        ("AcerSense.exe", "AcerSense"),
+        ("CareCenter.exe", "Acer Care Center"),
         ("FanControl.exe", "FanControl"),
         ("predator-lite.exe", "Rusty Predator"),
     ]

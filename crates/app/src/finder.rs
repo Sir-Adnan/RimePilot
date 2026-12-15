@@ -7,10 +7,21 @@ const ITEMS: &[(&str, &str, &str, &str)] = &[
     ("analysis", "Live analysis", "تحلیل زنده", "charts zoom cpu ram memory نمودار مصرف حافظه"),
     ("heat", "Temperature history", "تاریخچهٔ دما", "thermal gpu cpu نمودار"),
     ("cooling", "Cooling", "خنک‌کننده", "fan rpm curve فن منحنی"),
-    ("performance", "Performance", "عملکرد", "profiles rules games پروفایل بازی"),
+    (
+        "performance",
+        "Performance · Smart Profiles",
+        "عملکرد و پروفایل هوشمند",
+        "rules games automation thermal guard خودکار قانون بازی دما",
+    ),
     ("overlay", "Game monitor", "پایش بازی", "overlay fps frame time فریم"),
     ("lighting", "Keyboard lighting", "نورپردازی صفحه‌کلید", "rgb studio رنگ کیبورد"),
-    ("system", "System & compatibility", "سیستم و سازگاری", "battery health device report باتری گزارش مدل"),
+    (
+        "system",
+        "Device compatibility",
+        "سازگاری دستگاه",
+        "system device report driver Acer ASUS ROG TUF Nitro Predator Helios سیستم گزارش مدل درایور ایسر ایسوس",
+    ),
+    ("battery", "Smart Battery Care", "مراقبت از باتری", "health charge wear power reminder سلامت شارژ ظرفیت یادآور"),
     ("settings", "Settings", "تنظیمات", "appearance preferences startup ظاهر"),
     ("themes", "Theme Studio", "طراحی تم", "colors font رنگ فونت"),
     ("layout", "Dashboard layout", "چیدمان داشبورد", "widgets customize کارت"),
@@ -39,8 +50,16 @@ pub fn search(query: SharedString, fa: bool) -> ModelRc<CommandItem> {
 #[test]
 fn search_in_either_language_prefers_only_matching_actions() {
     use slint::Model;
-    for (q, id) in [("gPu TEMP", "heat"), ("خنككننده", "cooling"), ("FPS", "overlay"), ("نورپردازي", "lighting")]
-    {
+    for (q, id) in [
+        ("gPu TEMP", "heat"),
+        ("خنككننده", "cooling"),
+        ("FPS", "overlay"),
+        ("نورپردازي", "lighting"),
+        ("battery health", "battery"),
+        ("شارژ", "battery"),
+        ("ASUS driver", "system"),
+        ("مدل ایسر", "system"),
+    ] {
         let matches = search(q.into(), false);
         assert_eq!(matches.row_count(), 1);
         assert_eq!(matches.row_data(0).unwrap().action, id);

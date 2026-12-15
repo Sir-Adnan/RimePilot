@@ -22,10 +22,12 @@ impl Renderer {
         benchmark: bool,
         quick: bool,
         key: bool,
+        reminder: u8,
     ) -> io::Result<Self> {
         let mut cmd = Command::new(std::env::current_exe()?);
         cmd.args(["--dashboard", "--managed"]).stdin(Stdio::piped()).stdout(Stdio::piped());
         cmd.arg(format!("--theme={}", prefs.theme));
+        cmd.arg(format!("--reminder={reminder}"));
         for (enabled, arg) in [
             (quick, "--quick"),
             (key, "--predator-key"),
@@ -98,6 +100,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let tray = Tray::create(isolated)?;
     let mail = tray.mailbox();
     let mut ready = tray.register();
+    let mut alert = crate::reminder::Alert::default();
+    if !isolated {
+        alert.load(&tray);
+    }
     let mut prefs = Settings::parse();
     let bench = flag("--benchmark");
     let mut child: Option<Renderer> = None;
@@ -142,7 +148,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     TOGGLE => b't',
                     _ => b's',
                 }),
-                None => child = Some(Renderer::launch(mail, prefs, ready, bench, action == QUICK, key)?),
+                None => child = Some(Renderer::launch(mail, prefs, ready, bench, action == QUICK, key, alert.index())?),
             },
             Event::Command(HIDE) if ready && !exiting => {
                 if let Some(renderer) = child.as_mut() {
@@ -185,6 +191,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
+            Event::Preferences(v) if !isolated && crate::reminder::CODES.contains(&v) => {
+                let index = (v - crate::reminder::CODES.start) as u8;
+                let ok = alert.change(&tray, index, true);
+                if let Some(renderer) = child.as_mut() {
+                    renderer.send(if ok { b'0' + index } else { b'?' });
+                }
+            }
+            Event::Power => alert.update(&tray, prefs.fa),
             Event::Preferences(flags) => {
                 if let Some(settings) = Settings::decode(flags) {
                     if !bench && prefs != settings && settings.save().is_err() {
@@ -211,6 +225,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Event::Resume => {
+                alert.update(&tray, prefs.fa);
                 if let Some(renderer) = child.as_mut() {
                     renderer.send(b'r');
                 }

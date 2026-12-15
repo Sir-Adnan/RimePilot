@@ -1,5 +1,5 @@
 import { Gaming } from "gaming.slint";
-import { Wave, Motion, Ink, Symbol, Label, Spotlight } from "../components/components.slint";
+import { Motion, Ink, Action, Symbol, Label, Spotlight } from "../components/components.slint";
 import { WorkspaceData } from "workspace.slint";
 
 import { Airflow } from "../animations/airflow.slint";
@@ -9,6 +9,9 @@ export component Profiles inherits Rectangle {
     in property <WorkspaceData> data;
     in property <bool> turbo-ready;
     in property <bool> paused;
+    in property <bool> monitor;
+    changed monitor => {root.over=-1;}
+    callback shortcut(int);
     callback choose(int);
     callback explain(string);
     private property <int> over: -1;
@@ -24,12 +27,8 @@ export component Profiles inherits Rectangle {
     private property <color> accent: focus-mode >= 0 ? tones[focus-mode] : Ink.light ? #b7a4ff : Ink.gold;
     animate accent { duration: Motion.glide; }
     background: #101522; clip: true; border-radius: 17px;
-    // Never cache the changing borrowed GL texture. Reuse the complete
-    // clipped hero after the wave settles, while other cards are animating.
-    private property <Wave> wave: Motion.wave;
-    changed wave => {settle.restart();}
-    settle := Timer {running: true; interval: 180ms; triggered => {self.running=false;}}
-    cache-rendering-hint: Motion.smooth && !settle.running && !surface.has-hover && over < 0;
+    // The rounded clip already retains the banner on FemtoVG. Share it
+    // with the highlight instead of nesting another full-width layer.
     Airflow {
         width: min(parent.width * 0.72, parent.width - 275px); x: root.fa ? 0 : parent.width - self.width;
         transform-scale-x: root.fa ? -1 : 1; tone: root.accent; paused: root.paused; mode: root.focus-mode;
@@ -37,7 +36,7 @@ export component Profiles inherits Rectangle {
     surface := TouchArea {}
     Spotlight {
         active: surface.has-hover && !root.paused && Motion.smooth;
-        px: surface.mouse-x; py: surface.mouse-y; tone: root.accent; corner: 17px;
+        px: surface.mouse-x; py: surface.mouse-y; tone: root.accent; corner: 0px;
     }
     Rectangle {
         x: root.fa ? parent.width - self.width - root.inset : root.inset;
@@ -58,7 +57,7 @@ export component Profiles inherits Rectangle {
         Label {
             width: parent.width - (Ink.gaming ? 27px : 17px); x: root.fa ? 0 : parent.width - self.width;
             y: parent.height * 0.155 - 10px; height: 20px;
-            text: root.fa ? "حالت عملکرد" : "PERFORMANCE MODE";
+            text: root.monitor ? (root.fa ? "پایش ویندوز" : "WINDOWS TELEMETRY") : root.fa ? "حالت عملکرد" : "PERFORMANCE MODE";
             color: root.accent; font-size: root.fa ? 13px : 11px; font-weight: 600;
             letter-spacing: root.fa ? 0px : 1.8px; horizontal-alignment: root.fa ? right : left;
         }
@@ -75,8 +74,12 @@ export component Profiles inherits Rectangle {
         Label {
             width: parent.width; height: 25px; y: parent.height * 0.56 - 12px;
             text: root.data.pending ? root.data.note
+                : root.monitor ? (root.fa ? "فقط پایش · بدون تغییر تنظیمات دستگاه" : "Read only  ·  Hardware settings stay unchanged")
                 : root.data.fallback ? (root.fa ? "فن خودکار  ·  در انتظار دمای پایدار" : "Fans on Auto  ·  Waiting for stable readings")
-                : root.over < 0 && Gaming.applied && Gaming.matched >= 0 && Gaming.matched < Gaming.rules.length ?
+                : root.over < 0 && Gaming.mode == 2 && Gaming.reason == "thermal" ? (root.fa ? "کنترل دما · منحنی فن متعادل" : "Thermal guard  ·  Balanced fans")
+                : root.over < 0 && Gaming.mode == 2 && Gaming.reason == "power" ? (root.fa ? "باتری یا محدودیت برق" : "Battery or power limit")
+                : root.over < 0 && Gaming.mode == 2 && Gaming.reason == "reconnecting" ? (root.fa ? "در انتظار برق پایدار" : "Waiting for stable AC")
+                : root.over < 0 && Gaming.mode == 2 && Gaming.reason != "" && Gaming.matched >= 0 && Gaming.matched < Gaming.rules.length ?
                     (root.fa ? "پروفایل بازی  ·  " : "Game profile  ·  ") + Gaming.rules[Gaming.matched].name
                 : root.focus-mode >= 0 ? root.hints[root.focus-mode]
                 : root.data.live ? (root.fa ? "تنظیم جداگانهٔ فن‌ها و گرافیک" : "Individual fan and GPU settings")
@@ -90,50 +93,66 @@ export component Profiles inherits Rectangle {
             height: clamp(parent.height * 0.23, 34px, 48px);
             y: parent.height * 0.795 - self.height / 2; border-radius: 11px;
             background: #080b14c2; border-width: 1px; border-color: #344052;
-            for icon[i] in [@image-url("../../assets/icons/Auto.svg"),@image-url("../../assets/icons/Eco.svg"),@image-url("../../assets/icons/Balance.svg"),@image-url("../../assets/icons/Turbo.svg")]: Rectangle {
-                width: (parent.width - 8px) * (i == 2 ? 0.295 : 0.235);
-                private property <length> offset: (parent.width - 8px) * (i * 0.235 + (i == 3 ? 0.06 : 0));
-                x: root.fa ? parent.width - self.width - 4px - offset : 4px + offset;
-                height: parent.height - 6px; border-radius: 8px;
-                private property <bool> allowed: root.data.live && !root.data.busy && root.data.entries.length > i && root.data.entries[i].enabled && (i != 3 || root.turbo-ready);
-                private property <color> button-ink: root.active == i || tap.has-hover ? root.tones[i] : #c3cfdf;
-                accessible-role: button; accessible-label: root.names[i] + "  " + root.hints[i];
-                accessible-action-default => {self.select-mode();}
-                background: root.active == i ? button-ink.with-alpha(0.17) : tap.has-hover ? #ffffff0e : transparent;
-                border-color: button-ink; border-width: key.has-focus ? 1px : 0;
-                animate background {duration: Motion.fast;}
-                animate button-ink {duration: Motion.fast;}
-                Spotlight {
-                    active: tap.has-hover; px: tap.mouse-x; py: tap.mouse-y;
-                    small: true; corner: 8px; tone: root.tones[i];
+            if root.monitor: Rectangle {
+                for name[i] in root.fa ? ["دستگاه","تحلیل","باتری"] : ["Device","Analysis","Battery Care"]: Action {
+                    width: (parent.width - 8px)/3; height: parent.height - 6px;
+                    x: 4px + (root.fa ? 2-i : i)*self.width;
+                    label: name; with-icon: true; icon-size: 16px;
+                    glyph: [@image-url("../../assets/icons/Laptop.svg"),@image-url("../../assets/icons/Analyze.svg"),@image-url("../../assets/icons/Battery.svg")][i];
+                    foreground: self.hovered ? root.accent : #dce1f0;
+                    background: self.hovered ? #ffffff12 : transparent;
+                    changed hovered => {if self.hovered {root.over=i;} else if root.over==i {root.over=-1;}}
+                    hit => {root.shortcut(i);}
                 }
-                HorizontalLayout {
-                    alignment: center; spacing: 6px;
-                    Rectangle {
-                        width: 16px;
-                        Symbol {
-                            width: 16px; source: icon; tone: button-ink;
+            }
+            if !root.monitor: Rectangle {
+                for icon[i] in [@image-url("../../assets/icons/Auto.svg"),@image-url("../../assets/icons/Eco.svg"),@image-url("../../assets/icons/Balance.svg"),@image-url("../../assets/icons/Turbo.svg")]: Rectangle {
+                    width: (parent.width - 8px) * (i == 2 ? 0.295 : 0.235);
+                    private property <length> offset: (parent.width - 8px) * (i * 0.235 + (i == 3 ? 0.06 : 0));
+                    x: root.fa ? parent.width - self.width - 4px - offset : 4px + offset;
+                    height: parent.height - 6px; border-radius: 8px;
+                    private property <bool> allowed: root.data.live && !root.data.busy && root.data.entries.length > i && root.data.entries[i].enabled && (i != 3 || root.turbo-ready);
+                    private property <float> emphasis: root.active == i || tap.has-hover ? 1 : 0;
+                    animate emphasis {duration:Motion.fast; easing:ease-out;}
+                    private property <color> button-ink: root.tones[i].mix(#c3cfdf,emphasis);
+                    accessible-role: button; accessible-label: root.names[i] + "  " + root.hints[i];
+                    accessible-action-default => {self.select-mode();}
+                    background: root.active == i ? button-ink.with-alpha(0.17) : tap.has-hover ? #ffffff0e : transparent;
+                    border-color: button-ink; border-width: key.has-focus ? 1px : 0;
+                    animate background {duration: Motion.fast;}
+                    Spotlight {
+                        active: tap.has-hover; px: tap.mouse-x; py: tap.mouse-y;
+                        small: true; corner: 8px; tone: root.tones[i];
+                    }
+                    HorizontalLayout {
+                        alignment: center; spacing: 6px;
+                        Rectangle {
+                            width: 16px;
+                            // FemtoVG creates an offscreen texture for each tint.
+                            // Keep the two tints stable and blend at composition time.
                             transform-scale: Motion.smooth && tap.has-hover ? 1.15 : 1;
                             animate transform-scale {duration: Motion.fast; easing: ease-out;}
+                            Symbol {width: 16px; source: icon; tone: #c3cfdf; opacity: 1 - emphasis;}
+                            Symbol {width: 16px; source: icon; tone: root.tones[i]; opacity: emphasis;}
+                        }
+                        Label {text: root.names[i]; color: button-ink; font-family: Ink.heading(root.fa); font-size: Ink.gaming && root.fa ? 15px : 13px; font-weight: Ink.gaming && root.fa ? 400 : 600;}
+                    }
+                    function select-mode() {
+                        if (allowed) {root.choose(i);}
+                        else if (!root.data.live) {root.explain(root.data.note);}
+                        else if (!root.data.busy) {root.explain(i == 3 && !root.turbo-ready ? (root.fa ? "برق و شارژ کافی لازم است" : "Turbo needs AC power and sufficient charge") : (root.fa ? "پشتیبانی نمی‌شود" : "Unavailable on this device"));}
+                    }
+                    key := FocusScope {
+                        key-pressed(e) => {
+                            if (e.text == Key.Return || e.text == " ") {parent.select-mode(); return accept;}
+                            return reject;
                         }
                     }
-                    Label {text: root.names[i]; color: button-ink; font-family: Ink.heading(root.fa); font-size: Ink.gaming && root.fa ? 15px : 13px; font-weight: Ink.gaming && root.fa ? 400 : 600;}
-                }
-                function select-mode() {
-                    if (allowed) {root.choose(i);}
-                    else if (!root.data.live) {root.explain(root.data.note);}
-                    else if (!root.data.busy) {root.explain(i == 3 && !root.turbo-ready ? (root.fa ? "برق و شارژ کافی لازم است" : "Turbo needs AC power and sufficient charge") : (root.fa ? "پشتیبانی نمی‌شود" : "Unavailable on this device"));}
-                }
-                key := FocusScope {
-                    key-pressed(e) => {
-                        if (e.text == Key.Return || e.text == " ") {parent.select-mode(); return accept;}
-                        return reject;
+                    tap := TouchArea {
+                        mouse-cursor: allowed ? pointer : help;
+                        changed has-hover => {if (self.has-hover) {root.over = i;} else if (root.over == i) {root.over = -1;}}
+                        clicked => {parent.select-mode();}
                     }
-                }
-                tap := TouchArea {
-                    mouse-cursor: allowed ? pointer : help;
-                    changed has-hover => {if (self.has-hover) {root.over = i;} else if (root.over == i) {root.over = -1;}}
-                    clicked => {parent.select-mode();}
                 }
             }
         }

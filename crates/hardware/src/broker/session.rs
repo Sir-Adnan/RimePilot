@@ -8,7 +8,8 @@ use crate::{
     controller::{Backend, Capabilities, Controller, Error, TurboButton},
     device::acer::{apply, capabilities, compatible, readings, state},
     eco_limits::WindowsEcoLimiter,
-    protocol::{decode_event, FanGroup, FanMode, GpuMode, HwEvent},
+    profiles::{valid_threshold, Decision, Policy, Target},
+    protocol::{decode_event, GpuMode, HwEvent},
     settings,
     system::{power_status, remember_pending_gpu_mode},
     wmi::{EventStream, Wmi},
@@ -48,16 +49,22 @@ fn change<B: Backend>(ctl: &mut Controller<B>, key: &str, arg: &Value) -> Result
 #[derive(Clone, Copy)]
 struct Game {
     previous: &'static str,
-    requested: &'static str,
+    requested: Target,
+    limit: u8,
+    policy: Policy,
 }
 
 impl Game {
-    fn mode(self, allowed: bool) -> &'static str {
-        if allowed {
-            self.requested
-        } else {
-            "eco"
+    fn parse(arg: &Value) -> Option<(Target, u8)> {
+        if let Some(name) = arg.as_str() {
+            return Some((Target::parse(name)?, 0));
         }
+        let [mode, limit] = arg.as_array()?.as_slice() else { return None };
+        let limit = u8::try_from(limit.as_u64()?).ok()?;
+        (mode == "balanced" && limit != 0 && valid_threshold(limit)).then_some((Target::Balanced, limit))
+    }
+    fn decision(self) -> Decision {
+        self.policy.decision(self.requested)
     }
 }
 
@@ -111,10 +118,23 @@ impl<B: Backend> Session<B> {
         true
     }
 
+    fn verify_fans(&mut self) {
+        match self.ctl.confirm_fans() {
+            Ok(true) => {}
+            Err(Error::NotPresent(_)) => self.ended = Some("recovery-layout"),
+            _ => self.end("fan-unconfirmed"),
+        }
+    }
+
     fn commit_profile(&mut self) {
-        let expects_auto = FanGroup::ALL.into_iter().all(|g| self.ctl.effective_fan_mode(g) == FanMode::Auto);
-        if self.recovery.owns(FANS) && expects_auto && !self.ctl.fans_on_auto() {
-            self.end("recovery-stopped");
+        if self.recovery.owns(FANS) {
+            self.verify_fans();
+            if self.ended.is_some() {
+                return;
+            }
+        }
+        if self.recovery.owns(TURBO) && !self.ctl.confirm_turbo() {
+            self.end("turbo-unconfirmed");
         } else if self.recovery.committed(&self.ctl.settings).is_err() {
             self.end("recovery-storage");
         }
@@ -238,7 +258,7 @@ impl<B: Backend> Session<B> {
             }
         });
         if self.ctl.settings.turbo {
-            self.game = None;
+            self.disarm_game();
         }
         self.commit_profile();
         if self.ended.is_none() && !self.save() {
@@ -246,7 +266,11 @@ impl<B: Backend> Session<B> {
         }
     }
 
-    fn power(&mut self, resumed: bool, (ac, pct): (bool, Option<u8>)) {
+    fn power(&mut self, resumed: bool, source: (bool, Option<u8>)) {
+        self.power_at(resumed, source, Instant::now());
+    }
+
+    fn power_at(&mut self, resumed: bool, (ac, pct): (bool, Option<u8>), now: Instant) {
         if self.ended.is_some() {
             return;
         }
@@ -273,15 +297,21 @@ impl<B: Backend> Session<B> {
         }
         if turbo && !self.ctl.settings.turbo {
             self.commit_profile();
-            if self.ended.is_none() && self.saved && !self.save() {
+            if self.ended.is_some() {
+                return;
+            }
+            if self.saved && !self.save() {
                 self.status = Some("Could not save changes".into());
             }
         }
-        if let Some(game) = self.game {
-            let mode = game.mode(self.ctl.power.allowed());
-            if (mode == "eco") != self.ctl.settings.eco {
-                self.switch_game(mode);
-                self.changed = true;
+        if let Some(game) = &mut self.game {
+            let before = game.decision();
+            if resumed {
+                game.policy.interrupt();
+            }
+            game.policy.power(self.ctl.power.allowed(), now);
+            if before != game.decision() {
+                self.apply_game();
             }
         }
         if resumed && self.ended.is_none() {
@@ -295,22 +325,53 @@ impl<B: Backend> Session<B> {
     }
 
     fn tick(&mut self) {
+        self.tick_at(Instant::now());
+    }
+
+    fn tick_at(&mut self, now: Instant) {
         if self.ended.is_some() {
             return;
         }
+        let was_auto = self.ctl.curve_fell_back_to_auto;
         match self.ctl.curve_tick() {
             Ok(Some(_)) => {
                 self.changed = true;
-                if self.ctl.curve_fell_back_to_auto && !self.ctl.fans_on_auto() {
-                    self.end("recovery-stopped");
+                if was_auto != self.ctl.curve_fell_back_to_auto {
+                    self.verify_fans();
                 }
             }
             Err(_) => self.end("recovery-stopped"),
             Ok(None) => {}
         }
+        if self.ended.is_none() {
+            if let Some(game) = self.game.as_mut().filter(|g| g.limit != 0) {
+                let before = game.decision();
+                game.policy.temperatures(game.limit, self.ctl.sample.pair, now);
+                if before != game.decision() {
+                    self.apply_game();
+                }
+            }
+        }
+    }
+
+    fn disarm_game(&mut self) {
+        self.game = None;
+        self.ctl.thermal_eco = false;
+    }
+
+    fn apply_game(&mut self) {
+        let Some(game) = self.game else { return };
+        let decision = game.decision();
+        self.ctl.thermal_eco = decision == Decision::Thermal;
+        self.switch_game(decision.mode().unwrap_or(game.previous));
+        self.changed = true;
     }
 
     fn switch_game(&mut self, mode: &str) {
+        let s = &self.ctl.settings;
+        if s.eco == (mode == "eco") && s.balanced == (mode == "balanced") {
+            return;
+        }
         let flags = if mode == "eco" { FANS | ECO } else { FANS };
         if !self.arm(flags) {
             return;
@@ -328,17 +389,14 @@ impl<B: Backend> Session<B> {
 
     fn game_profile(&mut self, arg: &Value, out: &mut Value) {
         if arg.is_null() {
-            if let Some(game) = self.game.take() {
+            if let Some(game) = self.game {
+                self.disarm_game();
                 self.switch_game(game.previous);
             }
         } else {
-            let requested = match arg.as_str() {
-                Some("eco") => "eco",
-                Some("balanced") => "balanced",
-                _ => {
-                    out["error"] = json!("Invalid game profile");
-                    return;
-                }
+            let Some((requested, limit)) = Game::parse(arg) else {
+                out["error"] = json!("Invalid game profile");
+                return;
             };
             let s = &self.ctl.settings;
             if s.turbo || !compatible(&self.ctl.caps) {
@@ -352,9 +410,13 @@ impl<B: Backend> Session<B> {
             } else {
                 "manual"
             };
-            let game = Game { previous: self.game.map_or(previous, |g| g.previous), requested };
-            self.game = Some(game);
-            self.switch_game(game.mode(self.ctl.power.allowed()));
+            let mut policy = self.game.map(|g| g.policy).unwrap_or_default();
+            if self.game.is_some_and(|g| g.limit != limit) {
+                policy.clear_heat();
+            }
+            policy.power(self.ctl.power.allowed(), Instant::now());
+            self.game = Some(Game { previous: self.game.map_or(previous, |g| g.previous), requested, limit, policy });
+            self.apply_game();
         }
         out["ok"] = json!("game");
     }
@@ -380,7 +442,7 @@ impl<B: Backend> Session<B> {
         match change(&mut self.ctl, key, arg) {
             Ok(note) => {
                 if matches!(key, "mode" | "oc" | "fan" | "pct") {
-                    self.game = None;
+                    self.disarm_game();
                 }
                 if flags != 0 {
                     self.commit_profile();
@@ -451,7 +513,9 @@ impl<B: Backend> Session<B> {
         self.changed = false;
         out["status"] = json!(self.status.take());
         out["state"] = state(&self.ctl);
-        out["state"]["game"] = json!(self.game.map(|g| g.requested));
+        out["state"]["game"] = json!(self.game.map(|g| g.requested.name()));
+        out["state"]["guard"] = json!(self.game.map_or(0, |g| g.limit));
+        out["state"]["reason"] = json!(self.game.map(|g| g.decision().reason()));
         out["state"]["smart"] = json!(self.ctl.smart_cooling);
         out["ini"] = json!(settings::serialize(&self.ctl.settings));
         out

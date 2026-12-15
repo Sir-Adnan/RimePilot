@@ -199,6 +199,10 @@ fn get_prop(obj: &IWbemClassObject, name: &str) -> Result<Var> {
     Ok(v)
 }
 
+pub(crate) fn configuration_error(obj: &IWbemClassObject) -> Option<u32> {
+    u32::try_from(get_prop(obj, "ConfigManagerErrorCode").ok()?.as_u64()?).ok()
+}
+
 /// HRESULTs meaning the WMI service went away (restart, sleep): reconnect and retry once.
 const DISCONNECTED: [&str; 5] = ["0x800706ba", "0x800706bf", "0x80010108", "0x80010114", "0x80041015"];
 
@@ -231,6 +235,18 @@ impl Target {
                     "{class_name} not found (not an Acer gaming laptop, or not run as administrator)"
                 )));
             };
+            if class_name == "BatteryControl" {
+                let active = get_prop(&inst, "Active")?;
+                if active.vt() != windows::Win32::System::Variant::VT_BOOL
+                    || !active.0.Anonymous.Anonymous.Anonymous.boolVal.as_bool()
+                {
+                    return Err(Error::NotPresent("active battery control"));
+                }
+                en.Next(WBEM_INFINITE, &mut objs, &raw mut got).ok()?;
+                if got != 0 {
+                    return Err(Error::NotPresent("unique battery control"));
+                }
+            }
             let path = get_prop(&inst, "__RELPATH")?;
             let path = match path.vt() {
                 VT_BSTR => (*path.0.Anonymous.Anonymous.Anonymous.bstrVal).clone(),
@@ -243,6 +259,9 @@ impl Target {
         }
     }
 }
+
+mod battery;
+pub(crate) use battery::Battery;
 
 /// One live connection to `ROOT\WMI`.
 struct Conn {

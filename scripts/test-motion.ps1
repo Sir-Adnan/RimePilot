@@ -1,6 +1,14 @@
 # PowerShell 7. A renderer throughput check, separate from idle consumption.
-param([switch]$CpuWave, [switch]$RequireGpuWave, [switch]$Natural, [switch]$Sweep, [switch]$Skia, [ValidateRange(5,60)][int]$Seconds = 10, [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildFolder = 'native')
+param(
+    [switch]$CpuWave, [switch]$RequireGpuWave, [switch]$Natural,
+    [switch]$Sweep, [switch]$Replay, [switch]$Skia,
+    [ValidateSet('All','Profiles','Thermals','Metrics','Banner','Battery','Charts')][string]$SweepRegion = 'All',
+    [ValidateRange(5,60)][int]$Seconds = 10,
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildFolder = 'native'
+)
 $ErrorActionPreference = 'Stop'
+if (!$Sweep -and $SweepRegion -ne 'All') {throw 'Use -Sweep with -SweepRegion.'}
+. "$PSScriptRoot/bench.ps1"
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $exe = "$root/target/$BuildFolder/release/RimePilot.exe"
 $start = [Diagnostics.ProcessStartInfo]::new($exe)
@@ -11,13 +19,16 @@ $start.RedirectStandardError = $true
 $start.Arguments = '--dashboard --managed --benchmark --inspect --theme=6 --smooth --tray-ready'
 if ($RequireGpuWave -and ($Skia -or $CpuWave)) {throw 'Use -RequireGpuWave with the default renderer.'}
 if ($CpuWave) { $start.Arguments += ' --cpu-wave' }
-if ($Sweep -or $RequireGpuWave) {
-    . "$PSScriptRoot/bench.ps1"
+if ($Replay) {
+    if ($Skia -or $Sweep) {throw 'Use -Replay on OpenGL without -Sweep.'}
+    $start.Arguments += ' --motion-replay'
+}
+if ($Sweep -or $Replay -or $RequireGpuWave) {
     $start.Arguments += ' --motion-probe'
 }
 if ($Skia) { $start.Arguments += ' --skia' }
 if ($Natural) {
-    if ((!$Sweep -and !$RequireGpuWave) -or $Skia) {throw 'Natural timing requires OpenGL and either -Sweep or -RequireGpuWave.'}
+    if ((!$Sweep -and !$Replay -and !$RequireGpuWave) -or $Skia) {throw 'Natural timing requires OpenGL and -Sweep, -Replay or -RequireGpuWave.'}
     $null = $start.Environment.Remove('SLINT_DEBUG_PERFORMANCE')
 } else {
     $start.Environment['SLINT_DEBUG_PERFORMANCE'] = 'refresh_full_speed,console'
@@ -25,6 +36,7 @@ if ($Natural) {
 $timer = $null
 $sent = 0
 $hash = (Get-FileHash -LiteralPath $exe).Hash
+$power = [RimeBench]::Source()
 $app = [Diagnostics.Process]::Start($start)
 try {
     $log = $app.StandardError.ReadToEndAsync()
@@ -64,16 +76,20 @@ public static class RimeSweepTimer {
         }
         $timer = [RimeSweepTimer]::CreateWaitableTimerExW(0,0,2,0x100002)
         if ($timer.IsInvalid) {throw 'High resolution timer unavailable'}
+        $area = @{'All'=-1;'Profiles'=0;'Thermals'=1;'Metrics'=2;'Banner'=3;'Battery'=4;'Charts'=5}[$SweepRegion]
         $move = [Diagnostics.Stopwatch]::StartNew()
         while ($move.Elapsed.TotalSeconds -lt $Seconds + 3) {
             $t = $move.Elapsed.TotalSeconds
             $across = 0.5 + 0.5 * [Math]::Sin(4.1 * $t)
             $x = 76 + 910 * $across
-            switch ([int][Math]::Floor($t) % 4) {
+            $segment = if ($area -lt 0) {[int][Math]::Floor($t) % 4} else {$area}
+            switch ($segment) {
                 0 { $x = 90 + 335 * $across; $y = 196 }
                 1 { $y = 326 + 34 * [Math]::Cos(6 * $t) }
                 2 { $y = 610 }
                 3 { $y = 134 + 24 * [Math]::Sin(6 * $t) }
+                4 { $x = 760 + 210 * $across; $y = 610 }
+                5 { $x = 100 + 535 * $across; $y = 610 }
             }
             if (![RimeBench]::PostMessageW($hwnd,512,0,(([int]($y * $scale) -shl 16) -bor [int]($x * $scale)))) {throw 'Pointer sweep failed'}
             $sent++
@@ -88,21 +104,19 @@ public static class RimeSweepTimer {
     if (!$app.WaitForExit(10000) -or $app.ExitCode) { throw 'Renderer failed to exit normally' }
     $null = $output.GetAwaiter().GetResult()
     $lines = $log.GetAwaiter().GetResult()
+    if ($Replay -and $lines -notmatch 'replay: profiles and chart') {throw "Missing profile or chart response. $lines"}
     $gpuWave = $lines -match 'wave: GL' -and $lines -notmatch 'Wave fallback:'
     $draws = if ($lines -match 'wave: GL (\d+)') { [int]$Matches[1] } else { 0 }
     if ($RequireGpuWave -and (!$gpuWave -or $draws -lt 2)) {throw "GPU wave unavailable. $lines"}
     # A quiet launch should draw the entry sequence, then keep the texture.
     # Only use the upper bound when forcing redraws on an untouched window.
-    $intervals = $null
-    if ($lines -match 'interval_us (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)') {
-        $effective = [Math]::Round([double]$Matches[1] * 1e6 / [double]$Matches[6],2)
-        $intervals = [ordered]@{Count=[int]$Matches[1];Median=[int]$Matches[2];P95=[int]$Matches[3];P99=[int]$Matches[4];Max=[int]$Matches[5]}
-    }
+    if ($power -ne [RimeBench]::Source()) { throw 'Power source changed during timing.' }
+    $timings = Get-RimePacing $lines
     $rows = [regex]::Matches($lines, 'average frames per second: (\d+)')
     $rates = @($rows | Select-Object -Skip 2 -First $Seconds | ForEach-Object { [int]$_.Groups[1].Value })
-    if ($Natural -and !$intervals) {throw 'No frame intervals collected'}
+    if ($Natural -and !$timings) {throw 'No frame intervals collected'}
     if (!$Natural -and $rates.Count -ne $Seconds) { throw 'Missing Slint frame-rate samples' }
-    if ($RequireGpuWave -and !$Natural -and !$Sweep -and $draws -ge ($rates | Measure-Object -Sum).Sum) {
+    if ($RequireGpuWave -and !$Natural -and !$Sweep -and !$Replay -and $draws -ge ($rates | Measure-Object -Sum).Sum) {
         throw 'Wave did not settle. Keep the pointer outside the test window and repeat.'
     }
     $stats = $rates | Measure-Object -Average -Minimum -Maximum
@@ -112,12 +126,17 @@ public static class RimeSweepTimer {
         Wave=if ($gpuWave) {'GL'} elseif ($CpuWave -or $Skia -or $lines -match 'Wave fallback:') {'CPU'} else {'Unverified'}
         GpuWaveDraws=$draws
         Sweep=[bool]$Sweep
-        IntervalMicroseconds=$intervals
+        SweepRegion=if ($Sweep) {$SweepRegion}
+        Replay=[bool]$Replay
+        Power=$power
+        IntervalMicroseconds=$timings.Interval
+        RenderMicroseconds=$timings.Render
+        BetweenMicroseconds=$timings.Between
         Motion='Smooth'
         ForcedRedraw=!$Natural
         PointerMessages=$sent
         FramesPerSecond=$rates
-        Mean=if ($Natural) {$effective} else {[Math]::Round($stats.Average,2)}
+        Mean=if ($Natural) {$timings.Mean} else {[Math]::Round($stats.Average,2)}
         Minimum=$stats.Minimum
         Maximum=$stats.Maximum
     }

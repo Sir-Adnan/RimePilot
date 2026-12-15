@@ -1,0 +1,256 @@
+import { Ink, Motion, Label, Panel, Symbol, Action, Spotlight } from "../components/components.slint";
+
+export struct BatteryStats { health: int, full: string, design: string, remaining: string, direction: int, rate: string, mismatch: bool }
+export struct BatteryPoint { value: int }
+
+component Trend inherits Panel {
+    in property <bool> fa;
+    in property <[BatteryPoint]> daily;
+    in property <[BatteryPoint]> levels;
+    in property <bool> storage-error;
+    private property <bool> health;
+    private property <[BatteryPoint]> series: health ? daily : levels;
+    private property <int> count: health ? 30 : 60;
+    private property <int> pin: -1;
+    private property <int> index: pin>=0 ? pin : hover.has-hover ? clamp(floor(hover.mouse-x / plot.width * count),0,count - 1) : count - 1;
+    private property <int> age: count - index - 1;
+    private property <int> sample: series.length==count ? series[index].value : -1;
+    private property <color> tone: health ? Ink.gold : Ink.sage;
+    changed health => {pin=-1;}
+    changed series => {pin=-1;}
+    background: Ink.panel;
+    for name[i] in root.fa ? ["شارژ · ۱ ساعت","سلامت · ۳۰ روز"] : ["Charge · 1h","Health · 30d"]: Action {
+        x: root.fa ? parent.width - 127px - 116px*i : 13px + 116px*i; y: 10px; height: 30px; width: 114px;
+        label: name; primary: root.health == (i==1); hit => {root.health=i==1;}
+    }
+    Label {
+        height: 30px; y: 10px; width: parent.width - 276px; x: root.fa ? 19px : 257px;
+        horizontal-alignment: root.fa ? left : right; font-weight: 600; color: root.tone;
+        text: root.health && root.storage-error ? (root.fa ? "ذخیرهٔ تاریخچه ممکن نشد" : "Could not save history") :
+            (root.age==0 ? (root.health ? (root.fa ? "امروز" : "Today") : (root.fa ? "اکنون" : "Now")) :
+            root.fa ? root.age + (root.health ? " روز پیش" : " دقیقه پیش") : root.age + (root.health ? " days ago" : " min ago"))
+            + "     " + Ink.reading(root.sample,false);
+    }
+    plot := Rectangle {
+        width: parent.width - 38px; height: parent.height - 65px; y: 49px;
+        for i in 3: Rectangle {height: 1phx; y: i * parent.height / 2; background: Ink.edge.with-alpha(0.7);}
+        for point[i] in root.series: Rectangle {
+            width: parent.width / root.count; x: self.width*i;
+            private property <bool> active: i==root.index;
+            Rectangle {
+                width: parent.width - 3px; height: parent.height; border-radius: 4px;
+                background: parent.active ? root.tone.with-alpha(0.1) : transparent;
+                animate background {duration:Motion.fast;}
+            }
+            if point.value>=0: Rectangle {
+                width: parent.width - 3px; height: max(2px,parent.height * min(point.value,100)/100);
+                y: parent.height - self.height; border-radius: 4px;
+                background: @linear-gradient(180deg, root.tone, root.tone.with-alpha(0.42));
+                opacity: parent.active ? 1 : 0.63;
+                animate opacity {duration:Motion.fast;}
+            }
+            if point.value<0: Rectangle {
+                width: 3px; height: 3px; y: parent.height - 2px; border-radius: 2px;
+                background: parent.active ? root.tone : Ink.dim.with-alpha(0.24);
+            }
+        }
+        hover := TouchArea {
+            mouse-cursor: crosshair;
+            clicked => {
+                if root.pin>=0 {root.pin=-1;} else {root.pin=root.index;}
+            }
+        }
+    }
+}
+
+component ChargeLimit inherits Panel {
+    in property <bool> fa;
+    in property <bool> writable;
+    in property <bool> candidate;
+    in property <bool> busy;
+    in property <bool> ac;
+    in property <string> state;
+    callback change(int);
+    private property <bool> confirm;
+    private property <bool> known: state=="limited" || state=="default";
+    changed state => {confirm=false;}
+    changed ac => {confirm=false;}
+    background: Ink.panel;
+    private property <string> explanation:
+        !candidate ? (fa ? "کنترل مستقیم برای این دستگاه تأیید نشده است." : "Direct control is unavailable for this device.") :
+        busy ? (fa ? "در انتظار تأیید ویندوز و پاسخ دستگاه…" : "Waiting for Windows approval and device response…") :
+        state=="unsupported" ? (fa ? "دستگاه از این قابلیت پشتیبانی نمی‌کند." : "This device did not report support.") :
+        state=="calibration" ? (fa ? "تا پایان کالیبراسیون صبر کنید." : "Wait for battery calibration to finish.") :
+        state=="blocked" ? (fa ? "اتصال برق را بررسی و برنامه‌های کنترل دیگر را ببندید." : "Check AC power and close other control utilities.") :
+        state=="unconfirmed" ? (fa ? "تغییر تأیید نشد. وضعیت را دوباره بخوانید." : "Change unconfirmed. Check the device again.") :
+        state=="failed" ? (fa ? "خواندن وضعیت ناموفق بود." : "Could not read the charge policy.") :
+        state=="cancelled" ? (fa ? "تأیید ویندوز لغو شد." : "Windows approval cancelled.") :
+        known && !writable ? (fa ? "برای این مدل فقط نمایش وضعیت فعال است." : "This model supports status checks only.") :
+        confirm ? (fa ? "این تنظیم ممکن است پس از خروج هم بماند. ادامه می‌دهید؟" : "This setting may persist after exit. Continue?") :
+        known && !ac ? (fa ? "برای تغییر، شارژر را وصل کنید." : "Connect AC power to change this setting.") :
+        known ? (fa ? "تغییر با تأیید ویندوز انجام می‌شود." : "Changes require Windows approval.") :
+        (fa ? "خواندن وضعیت با تأیید ویندوز، بدون تغییر تنظیمات" : "Check support with Windows approval. Read only.");
+    Label {
+        y: 10px; height: 23px; width: parent.width - 280px; x: root.fa ? 260px : 20px;
+        horizontal-alignment: root.fa ? right : left; color: Ink.white; font-weight: 600; font-size: 15px;
+        text: (root.fa ? "سقف شارژ" : "Charge limit") + (!root.known ? "" : root.state=="limited" ? "   ·   80%" : root.fa ? "   ·   پیش‌فرض دستگاه" : "   ·   Device default");
+    }
+    Label {
+        y: 34px; height: 25px; width: parent.width - 280px; x: root.fa ? 260px : 20px;
+        horizontal-alignment: root.fa ? right : left; text: root.explanation;
+    }
+    if !root.candidate: Label {
+        width: 182px; height: 30px; x: root.fa ? 19px : parent.width - self.width - 19px;
+        text: root.fa ? "فقط پایش" : "Monitoring only"; color: Ink.dim; horizontal-alignment: root.fa ? left : right;
+    }
+    if root.candidate: Action {
+        x: root.fa ? 16px : parent.width - self.width - 16px; height: 35px; width: 142px;
+        available: !root.busy && (!root.known || !root.writable || root.ac); primary: true; filled: root.confirm;
+        label: root.known && !root.writable ? (root.fa ? "بررسی دوباره" : "Check again") :
+            root.confirm ? (root.fa ? "تأیید تغییر" : "Confirm change") :
+            root.state=="limited" ? (root.fa ? "بازگشت به پیش‌فرض" : "Restore default") :
+            root.state=="default" ? (root.fa ? "سقف ۸۰٪" : "Limit to 80%") : (root.fa ? "بررسی پشتیبانی" : "Check support");
+        hit => {
+            if !root.known || !root.writable {root.change(0);}
+            else if root.confirm {root.change(root.state=="default" ? 1 : 2); root.confirm=false;}
+            else {root.confirm=true;}
+        }
+    }
+    if root.known && root.writable: Action {
+        x: root.fa ? 166px : parent.width - 236px; width: 70px; height: 35px;
+        label: root.confirm ? (root.fa ? "لغو" : "Cancel") : (root.fa ? "بررسی" : "Check");
+        hit => {if root.confirm {root.confirm=false;} else {root.change(0);}}
+    }
+}
+
+export component BatteryCare inherits FocusScope {
+    in property <bool> writable;
+    in property <bool> fa;
+    in property <BatteryStats> stats;
+    in property <int> charge;
+    in property <int> ac;
+    in property <string> power-label;
+    in property <bool> charging;
+    in property <bool> busy;
+    in property <bool> inspecting;
+    in property <bool> candidate;
+    in property <bool> tray-ready;
+    in property <string> limit;
+    in property <bool> limit-busy;
+    in property <int> reminder;
+    in property <bool> alert-pending;
+    in property <bool> alert-error;
+    in property <[BatteryPoint]> daily;
+    in property <[BatteryPoint]> levels;
+    in property <bool> storage-error;
+    callback refresh();
+    callback change(int);
+    callback notify(int);
+    callback close();
+    private property <bool> entered;
+    private property <float> show: entered ? 1 : 0;
+    animate show {duration: Motion.glide; easing: cubic-bezier(0.16,0.84,0.25,1);}
+    init => {self.focus(); entered=true;}
+    key-pressed(e) => {if e.text==Key.Escape {root.close(); return accept;} return reject;}
+    Rectangle {background: #090b18aa;}
+    TouchArea {clicked => {root.close();}}
+    Panel {
+        width: min(840px,parent.width - 36px); height: 540px;
+        y: (parent.height - self.height)/2 + 17px*(1 - root.show);
+        opacity: 0.64 + root.show*0.36;
+        background: Ink.canvas; border-radius: 24px;
+        TouchArea {}
+        Symbol {x: root.fa ? parent.width - 48px : 24px; y: 21px; width: 25px; tone: Ink.sage; source: root.charging ? @image-url("../../assets/icons/Charge.svg") : @image-url("../../assets/icons/Battery.svg");}
+        Label {
+            x: root.fa ? 130px : 60px; width: parent.width - 190px; height: 34px; y: root.stats.mismatch ? 5px : 16px;
+            horizontal-alignment: root.fa ? right : left; color: Ink.white; font-size: 22px;
+            font-family: Ink.heading(root.fa); font-weight: Ink.gaming && root.fa ? 400 : 600;
+            text: root.fa ? "مراقبت هوشمند از باتری" : "Smart Battery Care";
+        }
+        if root.stats.mismatch: Label {
+            x: root.fa ? 130px : 60px; width: parent.width - 190px; height: 21px; y: 36px;
+            horizontal-alignment: root.fa ? right : left; color: Ink.rose;
+            text: root.fa ? "ویندوز انرژی باقی‌مانده را بیشتر از ظرفیت شارژ کامل گزارش کرده است." :
+                "Windows reports more energy remaining than the current full-charge capacity.";
+        }
+        Action {
+            y: 16px; height: 35px; width: 38px; x: root.fa ? 62px : parent.width - 100px;
+            glyph: @image-url("../../assets/icons/Refresh.svg"); description: root.fa ? "تازه‌سازی" : "Refresh readings";
+            available: !root.busy; hit => {root.refresh();}
+        }
+        Action {
+            y: 16px; height: 35px; width: 38px; x: root.fa ? 18px : parent.width - 56px;
+            glyph: @image-url("../../assets/icons/X.svg"); description: root.fa ? "بستن" : "Close"; hit => {root.close();}
+        }
+        Panel {
+            y: 65px; height: 146px; width: parent.width - 40px;
+            background: @linear-gradient(root.fa ? 255deg : 105deg,Ink.panel.mix(Ink.sage,0.88),Ink.panel 50%);
+            Spotlight {active: hover.has-hover; px: hover.mouse-x; py: hover.mouse-y; tone: Ink.sage;}
+            hover := TouchArea {}
+            Rectangle {
+                width: 34%; x: root.fa ? parent.width - self.width : 0px;
+                Label {
+                    height: 22px; y: 15px; width: parent.width - 44px; horizontal-alignment: root.fa ? right : left;
+                    color: Ink.sage; font-weight: 600; text: root.fa ? "سلامت تخمینی" : "Estimated health";
+                }
+                Label {
+                    y: 35px; height: 52px; width: parent.width - 44px; horizontal-alignment: root.fa ? right : left;
+                    font-size: 39px; color: Ink.white; font-family: Ink.typeface; font-weight: 600;
+                    text: root.stats.health<0 && root.busy ? "…" : Ink.reading(root.stats.health,false);
+                }
+                Rectangle {
+                    y: 93px; width: parent.width - 44px; height: 7px; background: Ink.edge; border-radius: 4px;
+                    Rectangle {
+                        width: parent.width * clamp(root.stats.health / 100,0,1)*root.show; x: root.fa ? parent.width - self.width : 0px;
+                        border-radius: 4px; background: @linear-gradient(90deg,Ink.sage,Ink.sage.brighter(0.34));
+                        animate width {duration:Motion.glide; easing:ease-out;}
+                    }
+                }
+                Label {
+                    y: 106px; height: 24px; width: parent.width - 44px; horizontal-alignment: root.fa ? right : left;
+                    text: root.stats.health<0 ? (root.fa ? "ظرفیت نامشخص" : "Capacity unavailable") :
+                        root.stats.health>100 ? (root.fa ? "بالاتر از ظرفیت طراحی" : "Above design capacity") :
+                        (root.fa ? "فرسودگی تخمینی   " : "Estimated wear   ") + Ink.reading(100 - root.stats.health,false);
+                }
+            }
+            Rectangle {x: parent.width * (root.fa ? 0.66 : 0.34); height: 70%; width: 1px; background: Ink.edge;}
+            for title[i] in root.fa ? ["شارژ فعلی","انرژی باقی‌مانده",root.stats.direction==1 ? "توان شارژ" : root.stats.direction==-1 ? "توان تخلیه" : "توان باتری","شارژ کامل","ظرفیت طراحی","منبع تغذیه"] :
+                ["Charge","Remaining",root.stats.direction==1 ? "Charge rate" : root.stats.direction==-1 ? "Discharge rate" : "Battery power","Full charge","Design capacity","Power source"]: Rectangle {
+                width: parent.width*0.21; height: 55px; y: 16px + floor(i/3)*62px;
+                x: root.fa ? parent.width*0.64 - self.width*(1 + mod(i,3)) : parent.width*0.36 + mod(i,3)*self.width;
+                Label {y: 0px; height: 19px; width: parent.width - 18px; horizontal-alignment: root.fa ? right : left; text: title;}
+                Label {
+                    y: 20px; height: 29px; width: parent.width - 18px; horizontal-alignment: root.fa ? right : left;
+                    font-size: i==5 ? 13px : 18px; font-weight: 600; color: i==5 ? Ink.sage : i==1 && root.stats.mismatch ? Ink.rose : Ink.white;
+                    text: [Ink.reading(root.charge,false),root.stats.remaining,root.stats.rate,root.stats.full,root.stats.design,
+                        root.power-label][i];
+                }
+            }
+        }
+        Trend {y: 223px; height: 130px; width: parent.width - 40px; fa: root.fa; daily: root.daily; levels: root.levels; storage-error: root.storage-error;}
+        Panel {
+            y: 365px; height: 72px; width: parent.width - 40px; background: Ink.panel;
+            Label {
+                y: 11px; height: 23px; width: parent.width - 326px; x: root.fa ? 306px : 20px;
+                horizontal-alignment: root.fa ? right : left; font-weight: 600; font-size: 15px; color: Ink.white;
+                text: root.fa ? "یادآور شارژ" : "Charge reminder";
+            }
+            Label {
+                y: 36px; height: 24px; width: parent.width - 326px; x: root.fa ? 306px : 20px;
+                horizontal-alignment: root.fa ? right : left;
+                text: root.inspecting ? (root.fa ? "در حالت بررسی، فقط خواندنی است." : "Read only in inspection mode.") :
+                    root.alert-error || !root.tray-ready ? (root.fa ? "اعلان ویندوز در دسترس نیست." : "Tray notifications unavailable.") :
+                    (root.fa ? "فقط اعلان می‌دهد و شارژ را متوقف نمی‌کند." : "Sends a tray alert. Charging continues.");
+            }
+            for name[i] in [root.fa ? "خاموش" : "Off","60%","80%","90%"]: Action {
+                width: 62px; height: 34px; x: root.fa ? 16px + (3 - i)*66px : parent.width - 276px + i*66px;
+                label: name; primary: root.reminder==i; available: !root.inspecting && !root.alert-pending && (root.tray-ready || i==0);
+                hit => {if root.reminder!=i {root.notify(i);}}
+            }
+        }
+        ChargeLimit {y: 449px; height: 70px; width: parent.width - 40px; fa: root.fa;
+            state: root.limit; busy: root.limit-busy; candidate: root.candidate; writable: root.writable; ac: root.ac==1 && root.charge>=0;
+            change(n) => {root.change(n);}
+        }
+    }
+}

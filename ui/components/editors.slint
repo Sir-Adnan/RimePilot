@@ -73,6 +73,14 @@ export component FanPlot inherits Rectangle {
                     width: 11px; height: 11px; border-radius: 6px;
                     background: Ink.canvas; border-color: Ink.gold; border-width: 2.5px;
                 }
+                if drag.has-hover || drag.pressed || keys.has-focus: Rectangle {
+                    width: 98px; height: 25px; border-radius: 8px;
+                    x: clamp(12px - self.width/2, -parent.x, plot.width - parent.x - self.width);
+                    y: parent.y < 24px ? 26px : -27px;
+                    background: Ink.panel; border-color: Ink.gold.with-alpha(0.55); border-width: 1px;
+                    Label { color: Ink.gold; font-weight: 600; font-size: 12px;
+                        text: point.temp + "°C   ·   " + point.duty + "%"; }
+                }
                 keys := FocusScope {
                     enabled: parent.visible;
                     accessible-role: slider;
@@ -133,7 +141,21 @@ export component LightPreview inherits Rectangle {
     animate phase { duration: Motion.smooth ? 2900ms - root.lighting.speed * 215ms : 0ms; easing: linear; }
     height: 176px;
     Rectangle {
-        background: #13151e; border-radius: 12px; height: 126px; y: 0;
+        background: @linear-gradient(152deg,#22273a,#0d101b 65%); border-radius: 12px; height: 126px; y: 0;
+        if root.lighting.effect == 0: Rectangle {
+            width: parent.width - 28px; height: 100px;
+            for i in 4: Rectangle {
+                x: i*parent.width/4; width: parent.width/4 - 3px;
+                private property <color> shade: root.zone==i ? root.draft : root.preview ? root.samples[i] : root.lighting.shades[i];
+                private property <float> lift: root.zone==i ? 1 : 0;
+                animate lift {duration:Motion.glide; easing:ease-out;}
+                background: @radial-gradient(circle,shade.with-alpha(root.lighting.brightness*0.0016),shade.with-alpha(0) 69%);
+                Rectangle {
+                    width: parent.width * (0.44 + parent.lift*0.54); y: parent.height + 5px;
+                    height: 2px; border-radius: 1px; background: parent.shade.with-alpha(0.12 + parent.lift*0.88);
+                }
+            }
+        }
         Rectangle {
             width: parent.width - 28px; height: 100px;
             for r in 5: Rectangle {
@@ -150,8 +172,8 @@ export component LightPreview inherits Rectangle {
                     private property <float> pulse: effect == 1 || effect == 2 || effect == 5 ?
                         0.32 + 0.68 * abs(cos(180deg * (root.phase * (effect == 2 ? 6 : 1) - (effect == 5 ? self.f : 0)))) : 1;
                     opacity: 0.15 + self.pulse * root.lighting.brightness * 0.0085;
-                    border-color: self.tone.with-alpha(0.63); border-width: 1px;
-                    background: @linear-gradient(180deg, self.tone.with-alpha(0.06), self.tone.with-alpha(0.29));
+                    border-color: self.tone.with-alpha(0.65); border-width: 1phx;
+                    background: @linear-gradient(180deg, self.tone.with-alpha(0.24), #090b18bd 70%, self.tone.with-alpha(0.20));
                     Rectangle { width: 20%; height: 2px; border-radius: 1px; background: parent.tone; }
                 }
             }

@@ -1,6 +1,6 @@
-//! Standard-user Acer reader. One outstanding request, no event subscriptions or restore.
+//! Standard-user vendor inventory and validated Acer telemetry. One outstanding request.
 use crate::{
-    controller::{Backend, Capabilities, Controller},
+    controller::{Backend, Capabilities, Controller, Error},
     device::{
         acer::{capabilities, compatible, readings},
         Provider,
@@ -37,6 +37,15 @@ fn inventory<B: Backend>(ctl: &Controller<B>, provider: Provider) -> Value {
 
 fn unavailable() -> Value {
     json!({"probe":"unavailable","features":{},"samples":[],"duty":[]})
+}
+
+fn connection_error(error: &Error) -> Value {
+    let mut packet = unavailable();
+    if matches!(error, Error::Wmi(message) if matches!(message.split_whitespace().next(), Some("0x80041003" | "0x80070005")))
+    {
+        packet["probe"] = json!("permission");
+    }
+    packet
 }
 
 fn read<B: Backend>(ctl: &Controller<B>) -> Value {
@@ -78,25 +87,28 @@ impl Worker {
             }
             // All COM handles are created and dropped in this apartment.
             if rx.recv().is_ok() {
-                if let Ok(hw) = Wmi::connect() {
-                    let caps = Capabilities::detect(&hw);
-                    let ctl = Controller::new(hw, caps, Settings::default());
-                    let mut first = inventory(&ctl, provider);
-                    if first["probe"] == "stream" {
-                        let mut values = read(&ctl);
-                        values["features"] = first["features"].take();
-                        first = values;
-                    }
-                    let mut packet = first;
-                    loop {
-                        let more = packet["probe"] == "stream";
-                        if !publish(packet) || !more || rx.recv().is_err() {
-                            break;
+                match Wmi::connect() {
+                    Ok(hw) => {
+                        let caps = Capabilities::detect(&hw);
+                        let ctl = Controller::new(hw, caps, Settings::default());
+                        let mut first = inventory(&ctl, provider);
+                        if first["probe"] == "stream" {
+                            let mut values = read(&ctl);
+                            values["features"] = first["features"].take();
+                            first = values;
                         }
-                        packet = read(&ctl);
+                        let mut packet = first;
+                        loop {
+                            let more = packet["probe"] == "stream";
+                            if !publish(packet) || !more || rx.recv().is_err() {
+                                break;
+                            }
+                            packet = read(&ctl);
+                        }
                     }
-                } else {
-                    publish(unavailable());
+                    Err(error) => {
+                        publish(connection_error(&error));
+                    }
                 }
             }
             unsafe {
@@ -131,7 +143,7 @@ impl Monitor {
         if let Some(when) = self.sent {
             if when.elapsed() >= Duration::from_secs(6) && !self.stopped {
                 self.stopped = true;
-                return Some(json!({"probe":"slow","samples":[],"duty":[]}));
+                return Some(json!({"probe":"slow","features":{},"samples":[],"duty":[]}));
             }
             return None;
         }
@@ -174,6 +186,15 @@ mod tests {
         let hw = Mock::pt515();
         let caps = Capabilities::detect(&hw);
         Controller::new(hw, caps, Settings::default())
+    }
+    #[test]
+    fn permission_is_distinct_from_missing_driver_without_leaking_os_text() {
+        for code in ["0x80041003", "0x80070005"] {
+            let packet = connection_error(&Error::Wmi(format!("{code} PRIVATE")));
+            assert_eq!(packet["probe"], "permission");
+            assert!(!packet.to_string().contains("PRIVATE"));
+        }
+        assert_eq!(connection_error(&Error::Wmi("0x80041010".into()))["probe"], "unavailable");
     }
     #[test]
     fn only_matched_layout_streams() {

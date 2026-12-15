@@ -5,14 +5,36 @@ use crate::{
 use rimepilot_hardware::device::Provider;
 use serde_json::{json, Value};
 
+/// Check the actual vector masks used by the dashboard without requiring a
+/// framebuffer readback. The desktop test checks the Windows state mapping.
+#[test]
+fn battery_icons_have_distinct_antialiased_silhouettes() {
+    let masks = [
+        include_bytes!("../../../assets/icons/PowerPlug.svg").as_slice(),
+        include_bytes!("../../../assets/icons/Charge.svg").as_slice(),
+        include_bytes!("../../../assets/icons/Battery.svg").as_slice(),
+    ]
+    .map(|svg| {
+        let image = slint::Image::load_from_svg_data(svg).unwrap().to_rgba8().unwrap();
+        let mask: Vec<_> = image.as_slice().iter().map(|pixel| pixel.a).collect();
+        assert!(mask.contains(&0) && mask.contains(&255));
+        assert!(mask.iter().any(|a| (1..255).contains(a)));
+        mask
+    });
+    for (i, j) in [(0, 1), (1, 2), (0, 2)] {
+        assert_eq!(masks[i].len(), masks[j].len());
+        assert!(masks[i].iter().zip(&masks[j]).filter(|(a, b)| a != b).count() > masks[i].len() / 10);
+    }
+}
+
 #[test]
 fn exact_model_and_explicit_control_required() {
     for provider in [Provider::Windows, Provider::AsusInventory, Provider::AcerProbe, Provider::Triton515] {
-        for status in ["stream", "unavailable", "mismatch", "checking", "slow"] {
+        for status in ["stream", "permission", "lost", "unavailable", "mismatch", "checking", "slow"] {
             assert!(!eligible(provider, true, status));
             assert_eq!(
                 eligible(provider, false, status),
-                provider == Provider::Triton515 && matches!(status, "stream" | "unavailable")
+                provider == Provider::Triton515 && matches!(status, "stream" | "permission" | "lost" | "unavailable")
             );
         }
     }

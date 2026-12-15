@@ -31,6 +31,7 @@ impl Bridge {
         self.caps = Value::Null;
         self.state = Value::Null;
         self.sensors.packet(ui, &Value::Null);
+        self.automation.interrupt(ui);
         let weak = ui.as_weak();
         let wake = move || {
             let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_receive());
@@ -48,6 +49,7 @@ impl Bridge {
         self.caps = Value::Null;
         self.monitor.reset();
         self.sensors.packet(ui, &Value::Null);
+        self.automation.interrupt(ui);
         self.poll(ui);
         self.render(ui);
     }

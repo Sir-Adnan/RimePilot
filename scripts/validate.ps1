@@ -58,9 +58,12 @@ try {
         if (!$sample.Cpu.ContainsKey($process.Id)) { throw 'Host counters unavailable.' }
         if ($State -eq 'Tray') {
             if ($sample.Cpu.Count -ne 1) { throw 'Unexpected renderer during tray test.' }
-        } elseif ($sample.Cpu.Count -ne 2 -or !$sample.Cpu.ContainsKey([int]$owner) -or
-            ![RimeBench]::IsWindowVisible($hwnd) -or [RimeBench]::IsIconic($hwnd) -ne ($State -eq 'Minimized')) {
-            throw 'Unexpected window state or PID change during the run.'
+        } elseif ($sample.Cpu.Count -ne 2 -or !$sample.Cpu.ContainsKey([int]$owner)) {
+            throw "Expected host $($process.Id) and renderer $owner. Observed processes $($sample.Cpu.Keys -join ', ')."
+        } elseif (![RimeBench]::IsWindowVisible($hwnd)) {
+            throw "The $State dashboard became hidden during the run."
+        } elseif ([RimeBench]::IsIconic($hwnd) -ne ($State -eq 'Minimized')) {
+            throw "The $State dashboard changed its minimized state during the run."
         }
     }
     $measurement = Measure-RimeInterval $process $Seconds $check -Raw:$Raw

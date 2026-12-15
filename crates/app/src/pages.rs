@@ -430,12 +430,6 @@ impl View<'_> {
                 }
             }
             4 => {
-                p.row(
-                    t("Windows monitoring", "پایش ویندوز"),
-                    "CPU  /  RAM  /  Battery",
-                    t("Available", "در دسترس"),
-                    true,
-                );
                 for (key, title) in [
                     ("win", t("Windows key", "کلید ویندوز")),
                     ("boot", t("Boot animation and sound", "صدا و تصویر راه‌اندازی")),

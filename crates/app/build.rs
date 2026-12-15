@@ -1,5 +1,6 @@
 use resvg::{tiny_skia, usvg};
 use std::io::Write;
+mod impeller;
 
 // Write ordinal resources directly so building from a regular PowerShell
 // prompt does not depend on rc.exe being on PATH.
@@ -63,6 +64,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../../assets/icons/Wing.svg");
     let svg = usvg::Tree::from_data(include_bytes!("../../assets/icons/Wing.svg"), &usvg::Options::default()).unwrap();
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("impeller.rgba"), impeller::bake()).unwrap();
     let sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
     let mut res = Vec::new();
     resource(&mut res, 0, 0, &[]);
