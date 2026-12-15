@@ -1,39 +1,141 @@
 <div align="center">
 
-<img src="assets/icons/Wing.svg" width="72" alt="">
+<img src="assets/icons/Wing.svg" width="88" alt="">
 
 # RimePilot
 
-**See what changes when your game starts.**
+**A native Windows dashboard for gaming laptops**
 
-Track frame times, temperatures and battery health in one native Windows dashboard.
+Watch frame times while you play, trace a temperature spike and see how your battery is aging.<br>
+Tune cooling, performance and keyboard lighting on the Predator Triton 500 PT515-51.
 
-[**Download 0.3.3 for Windows**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.3/RimePilot-0.3.3-x64.msi)　·　[Portable ZIP](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.3/RimePilot-0.3.3-x64.zip)　·　[Release notes](https://github.com/Sir-Adnan/RimePilot/releases/tag/v0.3.3)
+**Windows 10 & 11 x64**　·　Rust + Slint　·　English / [فارسی](#فارسی)　·　[What's new in 0.3.3](https://github.com/Sir-Adnan/RimePilot/releases/tag/v0.3.3)
 
-Windows 10 & 11 x64　 ·　 English / [فارسی](docs/images/slint-overview-fa.png)　 ·　 Rust + Slint
+[**↓ Download for Windows**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.3/RimePilot-0.3.3-x64.msi)　　[**↓ Portable ZIP**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.3/RimePilot-0.3.3-x64.zip)　　[Check laptop support](#supported-laptops)
 
-![The RimePilot dashboard in Amber with a live CPU chart, GPU readings and battery dial](docs/images/slint-smooth.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/slint-smooth.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/slint-overview.png">
+  <img src="docs/images/slint-smooth.png" width="100%" alt="RimePilot in monitoring mode with CPU and memory history, GPU temperature and a fully charged battery">
+</picture>
+
+[Amber](docs/images/slint-smooth.png)　·　[Pearl](docs/images/slint-overview.png)　·　[Quick panel](docs/images/slint-quick.png)　·　[Persian dashboard](docs/images/slint-overview-fa.png)
 
 </div>
 
-### From desktop to game
+## Get started
 
-| | |
+1. **Install or unpack.** The 0.3.3 packages are unsigned. [Verify the SHA-256 checksum](docs/installation.md#install), then run the MSI or extract the ZIP and open `RimePilot.exe`.
+2. **Open System.** Start normally, without administrator rights. Check the detected model, available sensors and controls. CPU load, memory and battery readings come from Windows.
+3. **Explore a spike.** In **Overview → Analyze**, scroll from five minutes down to twelve seconds. Click to pin a reading and step through nearby samples with <kbd>←</kbd> <kbd>→</kbd>.
+
+## From launch to the last frame
+
+| [Smart Profiles](docs/gaming.md#smart-profiles-20) | [Live analysis](docs/native.md#smooth-interactions) |
+| :--- | :--- |
+| [![A Balanced game rule in Preview with Battery Eco enabled](docs/images/slint-gaming.png)](docs/images/slint-gaming.png) | [![A pinned CPU and RAM sample with averages for both halves of the chart](docs/images/slint-analysis.png)](docs/images/slint-analysis.png) |
+| Set a game to **Balanced** on AC and let it switch to **Eco** on battery. Try **Preview** to see how power and sustained heat affect the choice before opting into **Auto-apply**. | Did memory use rise after launch? In this example, **Compare halves** shows average RAM usage rising from 64% to 72% while CPU load falls from 20% to 17%. Pin a point to see both readings at that instant. |
+
+**During play**, the [gaming overlay](docs/gaming.md#gaming-overlay) puts FPS and frame time in a corner. Switch to **Detailed** for a 32-sample frame-time graph, CPU load, memory and available temperatures. When a detected game covers the dashboard, decorative animations pause while sampling continues.
+
+**After the match**, look for stutters that average FPS can hide. Check the [session summary](docs/gaming.md#reading-a-session) for P99 frame time and intervals over 33.3 ms. Copy the last 60 foreground samples as CSV for a closer look.
+
+> [!NOTE]
+> Frame tracking measures how often supported DXGI and Direct3D 9 games submit frames. Windows may ask for permission. Use a windowed or borderless game for the overlay. Testing with live games is still pending.
+
+## Cooling, lighting and battery care
+
+Fan, performance and lighting controls require a compatible [PT515-51](#supported-laptops). Battery insights use data reported by Windows.
+
+| Tool | What you can do |
+| :--- | :--- |
+| 🌀 **[Cooling](docs/user-guide.md#how-the-fan-curves-behave)** | Edit the Balanced and Eco curves. Each fan group follows its own chip’s temperature. **Smart Cooling** responds faster to heat spikes. **Auto** returns control to firmware. |
+| ⚡ **[Performance](docs/user-guide.md#modes-in-detail)** | Choose Eco for lighter work, Balanced for everyday use or Turbo on eligible AC power. Optional [global shortcuts](docs/gaming.md#global-shortcuts) let you switch without leaving a game. |
+| 🎨 **[RGB Studio](docs/gaming.md#rgb-studio)** | Pick colors for four keyboard zones or blend a gradient across the keys. Preview the palette before applying it to supported zones. |
+| 🔋 **[Smart Battery Care](docs/battery-care.md)** | Compare full-charge capacity with design capacity, follow up to 30 daily health estimates and set a tray reminder at **60%, 80% or 90%**. Reminders leave charging unchanged. |
+
+## Make it yours
+
+Start with **Everyday**, **Gaming** or **Battery** in [Dashboard layout](docs/user-guide.md#personalize-the-dashboard). Drag cards into place, give charts more room with compact spacing or pin the Quick panel above other windows.
+
+[Theme Studio](docs/native.md#personalize-the-dashboard) includes seven palettes, two custom accents and three gallery slots. New installs open in **Pearl** with **Smooth** motion. Choose **Standard** or **Lite** for lighter rendering.
+
+> [!TIP]
+> **Try Afterglow** · Pair apricot and violet with OLED black and the Gaming font. In **Settings → Theme Studio**, paste this code and choose **Import** to preview it.
+>
+> ```text
+> RP1-5-1-FFB36B-C4A1FF-3-0
+> ```
+
+<details>
+<summary><strong>Explore the interface · Cooling, lighting and customization</strong></summary>
+
+| [Fan layout](docs/device-support.md#fan-layout) | [RGB Studio · فارسی](docs/gaming.md#rgb-studio) |
+| :---: | :---: |
+| [![CPU and GPU fan groups on the cooling map](docs/images/slint-fan-layout.png)](docs/images/slint-fan-layout.png) | [![Four-zone keyboard preview with the Dusk palette in Persian](docs/images/slint-rgb-fa.png)](docs/images/slint-rgb-fa.png) |
+
+[Dashboard layout](docs/images/slint-layout.png) · [Theme Studio](docs/images/slint-theme-fa.png) · [Game monitor](docs/images/slint-monitor.png) · [Device compatibility](docs/images/slint-device.png)
+
+</details>
+
+<details>
+<summary><strong>Keyboard shortcuts and tray controls</strong></summary>
+
+| In the dashboard | Action |
 | --- | --- |
-| **Before you play** | [Preview a profile](docs/gaming.md) for your game. See how power and temperature affect the choice. |
-| **In the game** | Keep FPS and frame time in one corner. Expand the overlay to catch spikes and check CPU, memory and temperatures. |
-| **After a session** | [Compare two halves of a chart](docs/images/slint-analysis.png), pin a sample or copy the game report as CSV. |
-| **On the move** | [Check battery health](docs/battery-care.md), follow capacity over time and set a charge reminder. |
+| <kbd>Ctrl</kbd> + <kbd>K</kbd> | Search commands in English or Persian. Try `FPS`, `theme` or `باتری`. |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> | Toggle the Quick panel. Press <kbd>Esc</kbd> to return. |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd> | Hide the dashboard in the system tray. |
 
-Press **Ctrl + K** to jump to a tool. Choose **Everyday**, **Gaming** or **Battery** in Dashboard layout, then make it yours in Theme Studio.
+Choose **Close to tray** or **Start at sign-in** in Settings. On the PT515-51, the optional [PredatorSense key](docs/predatorsense-button.md) brings RimePilot forward or hides it again.
 
-### Will it work on my laptop?
+</details>
 
-Start normally. Open **System** to see what your laptop reports. RimePilot [recognizes 25 Acer and ASUS models](docs/device-support.md#model-catalog). Windows monitoring also works on other laptops. Available readings vary.
+## Supported laptops
+
+RimePilot recognizes [25 Acer and ASUS models](docs/device-support.md#model-catalog). Open **System → Hardware** to see which features your laptop and drivers expose.
+
+| Laptop | Support in 0.3.3 |
+| :--- | :--- |
+| **Acer Predator Triton 500 PT515-51** | The only model eligible for fan control, performance modes, automatic profile changes and keyboard lighting. **Read sensors** opens a separate read-only session. |
+| **Other Acer Predator, Helios and Nitro** | Windows monitoring and feature discovery where available. Select models qualify for a separate [80% charge limit check](docs/battery-care.md#firmware-limit). |
+| **ASUS ROG and TUF** | Windows monitoring and ASUS System Control Interface driver status. |
+| **Other Windows laptops** | CPU, memory, power and battery data where Windows provides them. |
 
 > [!IMPORTANT]
-> Fan, performance and lighting controls are limited to the **Acer Predator Triton 500 PT515-51**. Charge limits have a [separate compatibility list](docs/battery-care.md#firmware-limit). Physical writes remain experimental. Close other control tools before approving access. Packages are unsigned. [Verify the download](docs/installation.md#install).
+> Hardware changes are experimental. Close other control utilities before choosing **Enable control**. Windows requests approval for a separate helper that can apply saved settings. After an interruption, [Safe Recovery](docs/safe-recovery.md) can attempt cleanup at the next approved connection.
 
-[User guide](docs/user-guide.md) · [Build from source](docs/developer-guide.md) · [Report a laptop](https://github.com/Sir-Adnan/RimePilot/issues/new?template=laptop-report.md) · [MIT license](LICENSE)
+**Missing your model?** Open **System → Review report**, remove personal details and [share a laptop report](https://github.com/Sir-Adnan/RimePilot/issues/new?template=laptop-report.md).
 
-Based on [Rusty Predator by yavcsd](https://github.com/yavcsd/rusty-predator). [Icons](assets/icons/LICENSE.txt) · [Fonts](assets/fonts/README.md). Independent of Acer and ASUS.
+## فارسی
+
+<details>
+<summary><strong>نمای فارسی و راهنمای شروع رایم‌پایلوت</strong></summary>
+
+<p dir="rtl">برای فعال کردن رابط راست‌به‌چپ، از نوار بالای برنامه «فارسی» را انتخاب کنید. در بخش «سیستم» مدل لپ‌تاپ و امکانات در دسترس را ببینید. برای پایش مصرف پردازنده، حافظه و وضعیت باتری نیازی به اجرای برنامه با دسترسی مدیر ندارید.</p>
+
+<p dir="rtl">در «نمای کلی»، روی «تحلیل» بزنید و با چرخ ماوس بازهٔ زمانی نمودار را تغییر دهید. با کلیک روی یک نقطه، مقدارها ثابت می‌مانند تا بتوانید آن لحظه را دقیق‌تر بررسی کنید.</p>
+
+[![نمای راست‌به‌چپ داشبورد رایم‌پایلوت](docs/images/slint-overview-fa.png)](docs/images/slint-overview-fa.png)
+
+<p dir="rtl">در نسخهٔ ۰٫۳٫۳، کنترل فن، حالت‌های عملکرد و نورپردازی فقط برای مدل <code>PT515-51</code> در نظر گرفته شده‌اند. تغییر تنظیمات سخت‌افزار هنوز آزمایشی است.</p>
+
+</details>
+
+## Guides and development
+
+[User guide](docs/user-guide.md) · [Installation](docs/installation.md) · [Developer guide](docs/developer-guide.md) · [Performance tests](docs/performance-validation.md) · [Changelog](CHANGELOG.md)
+
+<details>
+<summary><strong>Build from source</strong></summary>
+
+Install the [Windows build prerequisites](docs/developer-guide.md#building-and-testing), then run these commands from the repository root. Inspection mode keeps hardware controls locked.
+
+```powershell
+cargo build --release --locked
+.\target\release\RimePilot.exe --inspect
+```
+
+</details>
+
+Built on [Rusty Predator by yavcsd](https://github.com/yavcsd/rusty-predator) under the [MIT license](LICENSE). [Lucide icons](assets/icons/LICENSE.txt) · [Chakra Petch and Ario](assets/fonts/README.md). Independent of Acer and ASUS.
