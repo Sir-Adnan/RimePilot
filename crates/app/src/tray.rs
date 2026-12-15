@@ -1,4 +1,6 @@
 //! Message-only work on a hidden top-level window (Explorer broadcasts TaskbarCreated).
+mod menu;
+pub use menu::Summary;
 use windows::{
     core::{w, Result, PCWSTR},
     Win32::{
@@ -12,6 +14,8 @@ const ICON: u32 = WM_APP + 1;
 pub const REQUEST: u32 = WM_APP + 2;
 pub const FINISHED: u32 = WM_APP + 3;
 pub const OPTIONS: u32 = WM_APP + 4;
+pub const STATUS: u32 = WM_APP + 5;
+pub const READINGS: u32 = WM_APP + 6;
 pub const SHOW: usize = 1;
 pub const HIDE: usize = 2;
 pub const EXIT: usize = 3;
@@ -86,6 +90,10 @@ fn taskbar_created() -> u32 {
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if message == READINGS {
+        menu::refresh();
+        return LRESULT(0);
+    }
     if message == WM_INPUT {
         if let Some(down) = crate::button::button_edge(lp) {
             PENDING.with_borrow_mut(|events| events.push_back(Event::Button(down)));
@@ -100,7 +108,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
         WM_CLOSE => Event::Command(EXIT),
         WM_ENDSESSION if wp.0 != 0 => Event::Command(EXIT),
         REQUEST => Event::Command(wp.0),
-        FINISHED => Event::Closed(wp.0),
+        FINISHED => Event::Closed,
+        STATUS => Event::Status,
         OPTIONS => Event::Preferences(wp.0),
         ICON => match lp.0 as u32 {
             WM_LBUTTONUP | WM_LBUTTONDBLCLK => Event::Command(SHOW),
@@ -120,11 +129,13 @@ pub enum Event {
     Power,
     Button(bool),
     Command(usize),
-    Closed(usize),
+    Closed,
+    Status,
     Preferences(usize),
     Resume,
     Restart,
     Menu,
+    Preset(usize),
 }
 
 impl Tray {
@@ -133,6 +144,14 @@ impl Tray {
     }
 
     pub fn remind(&self, fa: bool, level: u8) {
+        self.alert(&if fa {
+            format!("شارژ باتری به {level}٪ رسید. این یادآور شارژ را متوقف نمی‌کند.")
+        } else {
+            format!("Battery reached {level}%. Charging continues until you unplug or the device stops it.")
+        });
+    }
+
+    pub fn alert(&self, body: &str) {
         let mut entry = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.hwnd,
@@ -140,11 +159,6 @@ impl Tray {
             uFlags: NIF_INFO,
             dwInfoFlags: NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
             ..Default::default()
-        };
-        let body = if fa {
-            format!("شارژ باتری به {level}٪ رسید. این یادآور شارژ را متوقف نمی‌کند.")
-        } else {
-            format!("Battery reached {level}%. Charging continues until you unplug or the device stops it.")
         };
         for (dst, src) in entry.szInfoTitle.iter_mut().zip("RimePilot".encode_utf16()) {
             *dst = src;
@@ -223,35 +237,28 @@ impl Tray {
         self.notify(NIM_ADD) || self.notify(NIM_MODIFY)
     }
 
-    fn menu(&self, fa: bool, open: bool) -> Result<usize> {
-        let label = |en: PCWSTR, persian: PCWSTR| if fa { persian } else { en };
+    pub fn update_status(&self, label: &str) {
+        let mut entry = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: 1,
+            uFlags: NIF_TIP,
+            ..Default::default()
+        };
+        let title = if label.is_empty() { "RimePilot".to_string() } else { format!("RimePilot\n{label}") };
+        for (dst, src) in entry.szTip.iter_mut().zip(title.encode_utf16()) {
+            *dst = src;
+        }
         unsafe {
-            let menu = CreatePopupMenu()?;
-            let _ = AppendMenuW(menu, MF_STRING, SHOW, label(w!("Open dashboard"), w!("نمایش داشبورد")));
-            let _ = AppendMenuW(menu, MF_STRING, QUICK, label(w!("Quick panel"), w!("پنل سریع")));
-            if open {
-                let _ = AppendMenuW(menu, MF_STRING, HIDE, label(w!("Hide to tray"), w!("انتقال به کنار ساعت")));
-            }
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, EXIT, label(w!("Exit"), w!("خروج")));
-            let mut pos = POINT::default();
-            let _ = GetCursorPos(&mut pos);
-            let _ = SetForegroundWindow(self.hwnd);
-            let choice = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, pos.x, pos.y, None, self.hwnd, None);
-            let _ = DestroyMenu(menu);
-            let _ = PostMessageW(Some(self.hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-            Ok(choice.0 as usize)
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &entry);
         }
     }
 
-    pub fn next(&self, fa: bool, open: bool) -> Event {
+    pub fn next(&self) -> Event {
         let mut msg = MSG::default();
         loop {
             if let Some(event) = PENDING.with_borrow_mut(|events| events.pop_front()) {
-                return match event {
-                    Event::Menu => Event::Command(self.menu(fa, open).unwrap_or(0)),
-                    other => other,
-                };
+                return event;
             }
             if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 <= 0 {
                 return Event::Command(EXIT);
@@ -269,6 +276,12 @@ impl Drop for Tray {
         unsafe {
             let _ = DestroyWindow(self.hwnd);
             let _ = DestroyIcon(self.icon);
+            // Multiple desktop fixtures share one process. Production has
+            // exactly one tray window per host process.
+            #[cfg(test)]
+            if let Ok(module) = GetModuleHandleW(None) {
+                let _ = UnregisterClassW(w!("RimePilot.Slint.Tray"), Some(HINSTANCE(module.0)));
+            }
         }
     }
 }

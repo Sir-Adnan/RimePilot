@@ -35,17 +35,19 @@ pub(crate) fn capabilities<B: Backend>(ctl: &Controller<B>) -> Value {
 pub(crate) fn compatible(c: &crate::controller::Capabilities) -> bool {
     c.fan_slots == 0b1_1001 && c.sensors.contains(&Sensor::CpuTemp) && c.sensors.contains(&Sensor::GpuTemp)
 }
-pub(crate) fn readings<B: Backend>(ctl: &Controller<B>) -> Value {
+pub(crate) fn sensor_values<B: Backend>(ctl: &Controller<B>) -> [Option<u16>; 6] {
     let mut samples = [None; 6];
-    let mut duty = [None; 3];
     for (s, value) in ctl.read_sensors() {
         if let Some(i) = Sensor::ALL.iter().position(|&k| k == s) {
             samples[i] = value;
-            if i >= 3 {
-                duty[i - 3] = ctl.read_fan_duty(s);
-            }
         }
     }
+    samples
+}
+
+pub(crate) fn readings<B: Backend>(ctl: &Controller<B>) -> Value {
+    let samples = sensor_values(ctl);
+    let duty = [Sensor::CpuFan, Sensor::GpuFan, Sensor::Fan3].map(|s| ctl.read_fan_duty(s));
     json!({"samples":samples,"duty":duty})
 }
 

@@ -4,6 +4,7 @@ mod airflow;
 mod backdrop;
 mod battery;
 mod button;
+use rimepilot_control as control;
 mod editors;
 mod finder;
 mod hardware;
@@ -56,6 +57,21 @@ impl From<metrics::Reading> for Reading {
 }
 
 impl Monitor {
+    fn checkpoint(&self, preview: bool) -> serde_json::Value {
+        let now = std::time::Instant::now();
+        let tick = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        serde_json::json!({"tick":tick,"charts":[self.load.export(now), self.heat.export(now)], "preview":preview})
+    }
+
+    fn restore(&mut self, packet: &serde_json::Value) {
+        let tick = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        let Some(elapsed) = packet["tick"].as_u64().and_then(|t| tick.checked_sub(t)).filter(|n| *n <= 300_000) else {
+            return;
+        };
+        self.load.restore(&packet["charts"][0], elapsed, 100);
+        self.heat.restore(&packet["charts"][1], elapsed, 125);
+    }
+
     fn selected(&mut self, ui: &Dashboard) -> &mut history::History {
         if ui.get_thermal() {
             &mut self.heat
@@ -106,7 +122,7 @@ impl Monitor {
     }
 }
 
-fn connect(ui: &Dashboard) {
+fn connect(ui: &Dashboard) -> Rc<RefCell<Monitor>> {
     // Both dashboard fans and the cooling map share one texture. Decode
     // lazily so other windows and non-Smooth modes never allocate it.
     let fan = std::cell::OnceCell::new();
@@ -194,9 +210,10 @@ fn connect(ui: &Dashboard) {
         }
     });
     let weak = ui.as_weak();
+    let state = monitor.clone();
     ui.on_reset_history(move || {
         if let Some(ui) = weak.upgrade() {
-            *monitor.borrow_mut() = Monitor::default();
+            *state.borrow_mut() = Monitor::default();
             ui.invoke_refresh_chart();
             if !ui.get_paused() {
                 ui.invoke_sample();
@@ -219,6 +236,7 @@ fn connect(ui: &Dashboard) {
             }
         }
     });
+    monitor
 }
 
 fn publish(ui: &Dashboard) {
@@ -239,7 +257,7 @@ fn bind_preferences(ui: &Dashboard) {
     let guide_path = rimepilot_hardware::settings::path()
         .filter(|_| flag("--managed") && !flag("--benchmark") && !flag("--inspect"))
         .map(|p| p.with_file_name("slint-welcome-v1"));
-    ui.set_welcome(guide_path.as_ref().is_some_and(|p| !p.exists()));
+    ui.set_welcome(false);
     let weak = ui.as_weak();
     ui.on_park_preference(move || {
         if let Some(ui) = weak.upgrade() {
@@ -360,13 +378,14 @@ fn dashboard() -> Result<ExitCode, Box<dyn std::error::Error>> {
     ui.set_quality(prefs.motion.into());
     ui.set_span(if prefs.long { 300 } else { 60 });
     ui.set_can_hide(flag("--tray-ready"));
-    connect(&ui);
+    let monitor = connect(&ui);
     studio::attach(&ui);
     editors::attach(&ui);
-    hardware::attach(&ui);
+    let control = hardware::attach(&ui, monitor.clone());
     let playing = play::attach(&ui);
     bind_preferences(&ui);
     let saved = desktop::bind(&ui);
+    hardware::access::first_run(&ui);
     let parked = Rc::new(Cell::new(false));
     let hide = parked.clone();
     let weak = ui.as_weak();
@@ -374,7 +393,7 @@ fn dashboard() -> Result<ExitCode, Box<dyn std::error::Error>> {
         if let Some(ui) = weak.upgrade().filter(|ui| ui.get_can_hide()) {
             publish(&ui);
             desktop::save(&ui);
-            if ui.get_workspace().live || ui.get_workspace().pending || ui.global::<Play>().get_enabled() {
+            if keep_renderer(&ui) {
                 ui.invoke_pause(true);
                 if ui.hide().is_err() {
                     ui.invoke_pause(false);
@@ -416,7 +435,10 @@ fn dashboard() -> Result<ExitCode, Box<dyn std::error::Error>> {
     release_startup_scratch(&ui);
     if flag("--managed") {
         let weak = ui.as_weak();
-        commands(move |code| {
+        session::listen(move |code, packet| {
+            if let Some(packet) = packet {
+                return control.send(packet).is_ok() && weak.upgrade_in_event_loop(|ui| ui.invoke_receive()).is_ok();
+            }
             weak.upgrade_in_event_loop(move |ui| match code {
                 b'h' => ui.invoke_to_tray(),
                 b's' | b'p' | b't' => {
@@ -492,7 +514,23 @@ fn dashboard() -> Result<ExitCode, Box<dyn std::error::Error>> {
     result?;
     desktop::save(&ui);
     ui.hide()?;
+    // Must be the final message, after all fallible UI teardown. The host
+    // also checks EOF and the actual process exit status before retaining it.
+    if parked.get() && ui.get_workspace().live {
+        let data = monitor.borrow().checkpoint(ui.global::<Gaming>().get_mode() == 1);
+        if !session::send_frame(session::DETACH, &data) {
+            return Err("Could not hand off the control session".into());
+        }
+    }
     Ok(if parked.get() { ExitCode::from(PARKED) } else { ExitCode::SUCCESS })
+}
+
+fn keep_renderer(ui: &Dashboard) -> bool {
+    let workspace = ui.get_workspace();
+    workspace.pending
+        || ui.global::<Play>().get_enabled()
+        || ui.get_limit_busy()
+        || (workspace.live && (ui.get_access() != 0 || ui.get_control_busy()))
 }
 
 fn initialize_com() {
@@ -512,9 +550,12 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         initialize_com();
         return Ok(ExitCode::from(u8::from(!rimepilot_hardware::charge::serve(request, pid))));
     }
-    if args.iter().any(|a| a == "--hardware" || a == "--sensors" || a == "--frames") {
+    if args.iter().any(|a| a == "--hardware") {
+        return Ok(ExitCode::FAILURE);
+    }
+    if args.iter().any(|a| a == "--sensors" || a == "--frames" || a == "--portable-control") {
         let [role, pid] = &args[..] else { return Ok(ExitCode::FAILURE) };
-        if role != "--hardware" && role != "--sensors" && role != "--frames" {
+        if role != "--sensors" && role != "--frames" && role != "--portable-control" {
             return Ok(ExitCode::FAILURE);
         }
         let Some(pid) = pid.to_str().and_then(|s| s.parse().ok()) else { return Ok(ExitCode::FAILURE) };
@@ -522,7 +563,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         if role == "--frames" {
             return Ok(if play::serve(pid).is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE });
         }
-        let code = if role == "--sensors" { broker::sensors(pid) } else { broker::hardware(pid) };
+        let code = if role == "--portable-control" { broker::portable_control(pid) } else { broker::sensors(pid) };
         return Ok(ExitCode::from(code as u8));
     }
     if !broker::standard_user() {
@@ -533,7 +574,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND},
             };
             unsafe {
-                MessageBoxW(None,w!("Open RimePilot normally by double-clicking it. On supported laptops, choose Enable control, then Continue and approve the Windows prompt. Only separate helpers can request administrator access.\n\nبرنامه را با دوبار کلیک عادی باز کنید. در مدل‌های سازگار، «فعال‌سازی کنترل» و سپس «ادامه» را بزنید و درخواست ویندوز را تأیید کنید. فقط بخش‌های کمکی جداگانه می‌توانند مجوز مدیر درخواست کنند."),w!("RimePilot"), MB_OK|MB_ICONINFORMATION|MB_SETFOREGROUND);
+                MessageBoxW(None,w!("Open RimePilot normally. Select Enable full control in the dashboard. The portable edition asks for approval there.\n\nبرنامه را به‌صورت عادی باز کنید. برای دسترسی مدیر در نسخهٔ قابل‌حمل، فعال‌سازی کنترل کامل را در داشبورد انتخاب کنید."),w!("RimePilot"), MB_OK|MB_ICONINFORMATION|MB_SETFOREGROUND);
             }
         }
         return Ok(ExitCode::FAILURE);
@@ -583,10 +624,10 @@ fn dashboard_pointer_and_navigation() {
         .select()
         .unwrap();
     let ui = Dashboard::new().unwrap();
-    connect(&ui);
+    let monitor = connect(&ui);
     studio::attach(&ui);
     editors::attach(&ui);
-    hardware::attach(&ui);
+    hardware::attach(&ui, monitor);
     let _playing = play::attach(&ui);
     ui.invoke_sample();
     ui.window().dispatch_event(WindowEvent::Resized { size: LogicalSize::new(1060., 700.) });
@@ -833,6 +874,84 @@ fn dashboard_pointer_and_navigation() {
     }
     assert_eq!(releases.get(), 2);
 
+    // Drive both directions of the startup selector without touching HKCU.
+    let saved = Rc::new(Cell::new(-1));
+    let observed = saved.clone();
+    ui.on_save_login(move |mode| observed.set(mode));
+    for fa in [false, true] {
+        ui.set_login(0);
+        ui.set_fa(fa);
+        ui.invoke_navigate(5);
+        slint::platform::update_timers_and_animations();
+        click(if fa { 305. } else { 755. }, 100.);
+        assert_eq!(ui.get_access(), 6);
+        ui.set_service_status("ready".into());
+        ui.set_scanning(false);
+        slint::platform::update_timers_and_animations();
+        saved.set(-1);
+        click(530., 397.);
+        assert_eq!(saved.get(), -1);
+        click(if fa { 356. } else { 704. }, 540.);
+        assert_eq!(saved.get(), 2);
+        click(if fa { 420. } else { 640. }, 397.);
+        click(if fa { 356. } else { 704. }, 540.);
+        assert_eq!(saved.get(), 3);
+        click(if fa { 310. } else { 750. }, 397.);
+        click(if fa { 356. } else { 704. }, 540.);
+        assert_eq!(saved.get(), 4);
+        key(Key::Escape.into());
+        assert_eq!(ui.get_access(), 0);
+        ui.set_service_status("ready".into());
+        ui.set_access(1);
+        slint::platform::update_timers_and_animations();
+        assert_eq!(ui.get_access(), 1);
+        key(Key::Escape.into());
+        assert_eq!(ui.get_access(), 0);
+        ui.set_scanning(false);
+    }
+    // The first-run choice remains a draft until the primary action.
+    let setup = Rc::new(Cell::new((-1, -1)));
+    let chosen = setup.clone();
+    ui.on_finish_setup(move |profile, mode| chosen.set((profile, mode)));
+    for fa in [false, true] {
+        ui.set_fa(fa);
+        let mut view = ui.get_workspace();
+        view.can_enable = true;
+        ui.set_workspace(view);
+        ui.set_competing("".into());
+        ui.set_service_status("ready".into());
+        ui.set_login(0);
+        ui.set_access(7);
+        slint::platform::update_timers_and_animations();
+        click(if fa { 375. } else { 680. }, 567.);
+        assert_eq!(setup.get(), (1, 0));
+        click(if fa { 326. } else { 734. }, 444.);
+        click(if fa { 348. } else { 712. }, 305.);
+        assert_eq!(setup.get(), (1, 0));
+        click(if fa { 375. } else { 680. }, 567.);
+        assert_eq!(setup.get(), (2, 4));
+        ui.set_access(0);
+        // Force Slint to remove the conditional component before opening a fresh sheet.
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(1., 1.) });
+        slint::platform::update_timers_and_animations();
+        ui.set_service_status("portable".into());
+        ui.set_access(7);
+        slint::platform::update_timers_and_animations();
+        click(if fa { 326. } else { 734. }, 444.);
+        click(if fa { 375. } else { 680. }, 567.);
+        assert_eq!(setup.get(), (1, 0));
+        ui.set_competing("Another utility".into());
+        click(if fa { 375. } else { 680. }, 567.);
+        assert_eq!(setup.get(), (0, 0));
+        ui.set_service_status("ready".into());
+        click(530., 444.);
+        click(if fa { 375. } else { 680. }, 567.);
+        assert_eq!(setup.get(), (0, 0));
+        ui.set_access(0);
+        // Force Slint to remove the conditional component before opening a fresh sheet.
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(1., 1.) });
+        slint::platform::update_timers_and_animations();
+    }
     // Recheck the Rust-side inspection gate even if stale UI data offered a button.
     ui.show().unwrap();
     ui.invoke_navigate(0);
@@ -1112,5 +1231,22 @@ fn dashboard_pointer_and_navigation() {
     assert!(ui.get_quick());
     ui.invoke_panel(false);
     assert_eq!(ui.get_page(), 5);
+    let mut view = ui.get_workspace();
+    view.live = true;
+    ui.set_workspace(view.clone());
+    assert!(!keep_renderer(&ui));
+    ui.set_access(3);
+    assert!(keep_renderer(&ui));
+    ui.set_access(0);
+    ui.set_control_busy(true);
+    assert!(keep_renderer(&ui));
+    ui.set_control_busy(false);
+    play.set_enabled(true);
+    assert!(keep_renderer(&ui));
+    play.set_enabled(false);
+    view.live = false;
+    view.pending = true;
+    ui.set_workspace(view);
+    assert!(keep_renderer(&ui));
     ui.hide().unwrap();
 }

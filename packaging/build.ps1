@@ -2,13 +2,14 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildFolder = 'native',
+    [switch]$Candidate,
     [string]$CertificateThumbprint,
     [uri]$TimestampUrl
 )
 $ErrorActionPreference='Stop'
 $root = (Resolve-Path "$PSScriptRoot\..").Path
 $work = "$root\target\package-$([guid]::NewGuid().ToString('N'))"
-$dist = "$root\dist"
+$dist = if ($Candidate) { "$root\target\$BuildFolder\packages" } else { "$root\dist" }
 $source = "$root\target\$BuildFolder\release"
 $buildDir = if ($env:CARGO_BUILD_BUILD_DIR) { "$env:CARGO_BUILD_BUILD_DIR\release" } else { $source }
 $version = (Select-String -Path "$root\Cargo.toml" -Pattern '^version = "(\d+\.\d+\.\d+)"$').Matches.Groups[1].Value
@@ -36,6 +37,9 @@ Push-Location $work
 try {
     Copy-Item "$source\RimePilot.exe" payload\RimePilot.exe
     Set-ReleaseSignature "$work\payload\RimePilot.exe"
+    if ((Get-Item "$source\RimePilotService.exe").VersionInfo.ProductVersion -ne $version) { throw 'Rebuild the matching service first.' }
+    Copy-Item "$source\RimePilotService.exe" RimePilotService.exe
+    Set-ReleaseSignature "$work\RimePilotService.exe"
     Copy-Item -LiteralPath "$source\ChakraPetch-OFL.txt","$source\Ario-OFL.txt","$PSScriptRoot\StartHere.txt","$PSScriptRoot\PredatorKey.ps1" -Destination payload
     Copy-Item "$root\LICENSE" payload\LICENSE.txt
     Copy-Item "$root\assets\icons\LICENSE.txt" payload\Icons.txt
@@ -61,9 +65,10 @@ try {
     [IO.File]::WriteAllText("$work\payload\ThirdParty.txt",$notices.ToString())
     & "$wix\candle.exe" -nologo -arch x64 "-dVersion=$version" "$PSScriptRoot\RimePilot.wxs"
     if ($LASTEXITCODE) { throw 'WiX compile failed' }
-    & "$wix\light.exe" -nologo -ext WixUIExtension -sval -spdb -out "$stem.msi" RimePilot.wixobj
+    & "$wix\light.exe" -nologo -ext WixUIExtension -cultures:en-us -loc "$PSScriptRoot\setup.wxl" -sval -spdb -out "$stem.msi" RimePilot.wixobj
     if ($LASTEXITCODE) { throw 'WiX link failed' }
     Set-ReleaseSignature "$work\$stem.msi"
+    Set-Content -Encoding ascii payload\RimePilot.portable 'RimePilot Portable'
     Compress-Archive -Path payload\* -DestinationPath "$stem.zip"
     $names = "$stem.msi","$stem.zip"
     $names | ForEach-Object { "$((Get-FileHash $_).Hash.ToLowerInvariant())  $_" } | Set-Content -Encoding ascii SHA256SUMS.txt

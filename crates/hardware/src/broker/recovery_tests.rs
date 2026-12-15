@@ -34,6 +34,128 @@ fn temp(s: &Session<Mock>, sensor: Sensor, degrees: u64) {
 }
 
 #[test]
+fn sign_in_starts_only_auto_without_saving_or_replaying_other_hardware_settings() {
+    for power in [AC, (false, Some(12))] {
+        let (mut s, record) = session(0);
+        s.save_settings = |_| panic!("sign-in must not replace the saved profile");
+        let prefs = Settings {
+            turbo: true,
+            gpu_oc: crate::protocol::GpuOc::Faster,
+            fan_mode: [FanMode::Custom; 2],
+            restore_kb_lighting: true,
+            ..balanced()
+        };
+        s.ctl.hw.take();
+        s.start_automatic(prefs.clone(), Some(prefs), Startup::AutoAlways, power);
+        assert!(s.ended.is_none());
+        assert_eq!(s.ctl.settings.fan_mode, [FanMode::Auto; 2]);
+        assert_eq!(s.ctl.settings.gpu_oc, crate::protocol::GpuOc::Normal);
+        assert!(!s.ctl.settings.turbo && !s.ctl.settings.balanced && !s.ctl.settings.restore_kb_lighting);
+        assert!(s
+            .ctl
+            .hw
+            .sets()
+            .iter()
+            .all(|(m, _)| matches!(m, SetGamingFanBehavior | SetGamingLed | SetGamingMiscSetting)));
+        assert_eq!(record.get(), 0);
+    }
+}
+
+#[test]
+fn last_ac_restores_only_stock_presets_and_keeps_recovery_armed() {
+    for eco in [true, false] {
+        let (mut s, record) = session(0);
+        let prefs = Settings {
+            eco,
+            balanced: !eco,
+            gpu_oc: crate::protocol::GpuOc::Faster,
+            fan_mode: [FanMode::Custom; 2],
+            ..balanced()
+        };
+        s.save_settings = |_| panic!("never rewrite settings during startup or resume");
+        s.start_automatic(Settings::default(), Some(prefs), Startup::LastAc, AC);
+        for resumed in [false, true] {
+            s.power(resumed, AC);
+            assert!(s.ended.is_none());
+            assert_eq!(s.ctl.settings.eco, eco);
+            assert_eq!(s.ctl.settings.balanced, !eco);
+            assert_eq!(s.ctl.settings.gpu_oc, crate::protocol::GpuOc::Normal);
+            assert_eq!(s.ctl.settings.fan_mode, [FanMode::Auto; 2]);
+            assert!(!s.ctl.settings.restore_kb_lighting);
+            assert_eq!(record.get(), if eco { FANS | ECO } else { FANS });
+        }
+        drop(s);
+        assert_eq!(record.get(), 0);
+    }
+}
+
+#[test]
+fn custom_or_ambiguous_preset_stays_auto() {
+    let curve = crate::fan_curve::FanCurve::parse("55:20,95:100").unwrap();
+    for saved in [
+        None,
+        Some(Settings::default()),
+        Some(Settings { turbo: true, ..balanced() }),
+        Some(Settings { eco: true, ..balanced() }),
+        Some(Settings { balanced_curve: curve.clone(), ..balanced() }),
+        Some(Settings { eco: true, eco_curve: curve, ..Settings::default() }),
+        Some(Settings { eco: true, eco_gpu_mhz: 0, ..Settings::default() }),
+    ] {
+        let s = automatic(balanced(), saved, Startup::LastAc);
+        assert!(!s.turbo && !s.eco && !s.balanced);
+    }
+}
+
+#[test]
+fn service_stop_drops_queued_edits_and_releases_owned_fans() {
+    let (mut s, record) = session(0);
+    s.start(Some(balanced()), AC);
+    let (tx, rx) = mpsc::sync_channel(1);
+    let (out, answers) = mpsc::sync_channel(1);
+    tx.send(Input::Request(json!(["mode", "turbo"]))).unwrap();
+    let active = Cell::new(true);
+    run_loop(&mut s, &rx, &out, Duration::from_secs(1), || active.replace(false)).unwrap();
+    assert!(answers.try_recv().is_err());
+    assert!(!s.ctl.settings.turbo);
+    assert_eq!(record.get(), FANS);
+    drop(s);
+    assert_eq!(record.get(), 0);
+}
+
+#[test]
+fn preset_after_auto_keeps_saved_lighting_off_the_device() {
+    let (mut s, _) = session(0);
+    let mut prefs = balanced();
+    prefs.kb.effect = crate::protocol::KbEffect::Wave;
+    s.start_automatic(Settings::default(), Some(prefs), Startup::AutoAc, AC);
+    s.save_settings = |settings| {
+        assert!(settings.restore_kb_lighting);
+        assert_eq!(settings.kb.effect, crate::protocol::KbEffect::Wave);
+        Ok(())
+    };
+    assert_eq!(s.reply("mode", &json!("balanced"))["ok"], "mode");
+    assert!(!s.ctl.settings.restore_kb_lighting);
+    s.ctl.hw.take();
+    s.power(true, AC);
+    assert!(!s.ctl.hw.sets().iter().any(|(m, _)| matches!(m, SetGamingRgbKb)));
+}
+
+#[test]
+fn menu_probe_reads_sensors_only_without_consuming_an_edit() {
+    let (mut s, record) = session(0);
+    s.start(Some(balanced()), AC);
+    s.reply("start", &Value::Null);
+    s.ctl.hw.take();
+    let packet = s.reply("peek", &Value::Null);
+    assert_eq!(packet["peek"]["samples"].as_array().unwrap().len(), 6);
+    assert_eq!(packet.as_object().unwrap().len(), 1);
+    assert!(s.ctl.hw.take().iter().all(|(m, _)| *m == GetGamingSysInfo));
+    assert_eq!(record.get(), FANS);
+    s.changed = true;
+    assert_eq!(s.reply("peek", &Value::Null)["state"]["mode"], "balanced");
+}
+
+#[test]
 fn explicit_release_confirms_all_fans_and_never_resaves() {
     let (mut s, record) = session(0);
     s.start(Some(balanced()), AC);
@@ -66,7 +188,7 @@ fn lost_client_malformed_packet_and_missed_heartbeats_run_cleanup() {
         if let Some(packet) = input {
             tx.send(packet).unwrap();
         }
-        run_loop(&mut s, &rx, &out, Duration::ZERO).unwrap();
+        run_loop(&mut s, &rx, &out, Duration::ZERO, || true).unwrap();
         assert_eq!(record.get(), FANS);
         drop(s);
         assert_eq!(record.get(), 0);
@@ -473,7 +595,7 @@ fn failed_reply_still_releases_on_drop() {
     let (out, answers) = mpsc::sync_channel(1);
     drop(answers);
     tx.send(Input::Request(json!(["heartbeat", null]))).unwrap();
-    assert!(run_loop(&mut s, &rx, &out, Duration::from_secs(1)).is_err());
+    assert!(run_loop(&mut s, &rx, &out, Duration::from_secs(1), || true).is_err());
     drop(s);
     assert_eq!(record.get(), 0);
 }

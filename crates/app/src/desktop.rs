@@ -180,7 +180,7 @@ pub fn bind(ui: &Dashboard) -> Option<Placement> {
         .and_then(|p| fs::read_to_string(p).ok())
         .unwrap_or_default();
     ui.set_remember(text != "off");
-    ui.set_login(crate::login::registration(None).map_or(-1, i32::from));
+    ui.set_login(crate::login::registration(None).unwrap_or(-1));
     let saved = Placement::parse(&text);
     let normal = Cell::new(saved);
     let previous = Cell::new(0);

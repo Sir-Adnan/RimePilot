@@ -4,6 +4,46 @@ use std::io::{self, Read, Write};
 pub const PARKED: u8 = 63;
 pub const RESIDENT: u16 = u16::MAX;
 pub const RESUMED: u16 = u16::MAX - 1;
+pub const CONTROL: u16 = u16::MAX - 2;
+pub const DETACH: u16 = u16::MAX - 3;
+pub const REPLY: u8 = 0xfe;
+
+// Keep the existing scalar protocol for window commands and preferences. Only
+// inherited pipes carry these bounded frames, never tray window messages.
+const FRAME_LIMIT: usize = 32768;
+pub fn frame(tag: &[u8], data: &serde_json::Value) -> io::Result<Vec<u8>> {
+    let mut bytes = tag.to_vec();
+    bytes.extend([0, 0]);
+    serde_json::to_writer(&mut bytes, data)?;
+    let len = bytes.len() - tag.len() - 2;
+    if len > FRAME_LIMIT {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    bytes[tag.len()..tag.len() + 2].copy_from_slice(&(len as u16).to_le_bytes());
+    Ok(bytes)
+}
+
+pub fn read_frame(input: &mut impl Read) -> io::Result<serde_json::Value> {
+    let mut size = [0; 2];
+    input.read_exact(&mut size)?;
+    let len = usize::from(u16::from_le_bytes(size));
+    if !(1..=FRAME_LIMIT).contains(&len) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut bytes = vec![0; len];
+    input.read_exact(&mut bytes)?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub fn request(key: &str, arg: &serde_json::Value) -> bool {
+    send_frame(CONTROL, &serde_json::json!([key, arg]))
+}
+
+pub fn send_frame(tag: u16, data: &serde_json::Value) -> bool {
+    let Ok(bytes) = frame(&tag.to_le_bytes(), data) else { return false };
+    let mut out = io::stdout().lock();
+    out.write_all(&bytes).and_then(|_| out.flush()).is_ok()
+}
 
 pub fn notify(code: u16) {
     let mut out = io::stdout().lock();
@@ -31,7 +71,7 @@ impl Settings {
         let saved = if flag("--managed") || flag("--benchmark") || flag("--dashboard") {
             Self::default()
         } else {
-            Self::load().unwrap_or_default()
+            Self::load().unwrap_or_else(|| Self { fa: crate::login::setup_farsi(), ..Self::default() })
         };
         let theme = std::env::args_os()
             .find_map(|arg| arg.to_str()?.strip_prefix("--theme=")?.parse::<u8>().ok())
@@ -113,15 +153,25 @@ pub fn flag(name: &str) -> bool {
 
 // An inherited pipe, never a socket or a command interpreter. EOF closes the child.
 pub fn commands(mut handle: impl FnMut(u8) -> bool + Send + 'static) {
+    listen(move |code, data| data.is_none() && handle(code));
+}
+
+pub fn listen(mut handle: impl FnMut(u8, Option<serde_json::Value>) -> bool + Send + 'static) {
     std::thread::spawn(move || {
         let mut input = io::stdin().lock();
         let mut code = [0];
         while input.read_exact(&mut code).is_ok() {
-            if !handle(code[0]) {
+            let data = if code[0] == REPLY {
+                let Ok(value) = read_frame(&mut input) else { break };
+                Some(value)
+            } else {
+                None
+            };
+            if !handle(code[0], data) {
                 return;
             }
         }
-        handle(b'q');
+        handle(b'q', None);
     });
 }
 
@@ -135,4 +185,35 @@ fn preferences_round_trip_without_accepting_unrelated_messages() {
     assert!(Settings::decode(258).is_none());
     assert!(Settings::decode(RESIDENT as usize).is_none());
     assert!(Settings::decode(PARKED as usize).is_none());
+}
+
+#[test]
+fn control_frames_coexist_with_preferences_and_window_commands() {
+    use serde_json::json;
+    assert!(Settings::decode(CONTROL.into()).is_none());
+    let request = json!(["rules", ["بازی.exe", 0]]);
+    let response = json!({"state":{"game":"eco"}});
+    let mut buffer = frame(&CONTROL.to_le_bytes(), &request).unwrap();
+    buffer.extend(RESIDENT.to_le_bytes());
+    buffer.extend(frame(&[REPLY], &response).unwrap());
+    buffer.push(b'q');
+    let mut input = buffer.as_slice();
+    let mut tag = [0; 2];
+    input.read_exact(&mut tag).unwrap();
+    assert_eq!(u16::from_le_bytes(tag), CONTROL);
+    assert_eq!(read_frame(&mut input).unwrap(), request);
+    input.read_exact(&mut tag).unwrap();
+    assert_eq!(u16::from_le_bytes(tag), RESIDENT);
+    assert_eq!(input[0], REPLY);
+    input = &input[1..];
+    assert_eq!(read_frame(&mut input).unwrap(), response);
+    assert_eq!(input, b"q");
+}
+
+#[test]
+fn invalid_or_truncated_frames_fail_closed() {
+    for mut bytes in [&[0, 0][..], &[255, 255], &[1, 0, 255], &[3, 0, b'[', b']'], &[2]] {
+        assert!(read_frame(&mut bytes).is_err());
+    }
+    assert!(frame(&[REPLY], &serde_json::Value::String("x".repeat(FRAME_LIMIT))).is_err());
 }

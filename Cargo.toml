@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "2"
 
 [workspace.package]
-version = "0.3.3"
+version = "0.3.4"
 edition = "2021"
 rust-version = "1.95"
 authors = ["Sir-Adnan", "yavcsd"]
@@ -13,6 +13,7 @@ repository = "https://github.com/Sir-Adnan/RimePilot"
 [workspace.dependencies]
 windows = "0.62"
 serde_json = "1"
+rimepilot-control = { path = "crates/control" }
 rimepilot-core = { path = "crates/core" }
 rimepilot-hardware = { path = "crates/hardware" }
 rimepilot-broker = { path = "crates/broker" }

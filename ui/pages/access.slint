@@ -29,6 +29,8 @@ export component AccessSheet inherits FocusScope {
     in property <int> kind;
     in property <string> device;
     in property <bool> scanning;
+    in property <bool> ready;
+    in property <bool> portable;
     in property <string> competing;
     in property <string> report;
     callback close();
@@ -62,7 +64,7 @@ export component AccessSheet inherits FocusScope {
             Label {
                 y: 51px; height: 36px; width: parent.width; color: Ink.white; font-weight: 600; font-size: 24px;
                 horizontal-alignment: root.fa ? right : left;
-                text: root.control ? (root.fa ? "فعال‌سازی کنترل سخت‌افزار" : "Enable hardware control")
+                text: root.control ? (root.fa ? "فعال‌سازی کنترل کامل" : "Enable full control")
                     : root.sensors ? (root.fa ? "دسترسی فقط برای خواندن حسگرها" : "Read sensors only")
                     : root.release ? (root.fa ? "پایان کنترل" : "End hardware control")
                     : root.review ? (root.fa ? "گزارش سازگاری" : "Compatibility report")
@@ -72,9 +74,11 @@ export component AccessSheet inherits FocusScope {
                 y: 108px; fa: root.fa; glyph: @image-url("../../assets/icons/Shield.svg");
                 heading: root.release ? (root.fa ? "بازگشت به پایش" : "Return to monitoring")
                     : root.kind == 4 ? (root.fa ? "ذخیره برای راه‌اندازی بعدی" : "Save for the next restart")
+                    : root.control && !root.portable ? (root.fa ? "اتصال از طریق سرویس ویندوز" : "Connect via Windows service")
                     : (root.fa ? "درخواست ویندوز را تأیید کنید" : "Approve the Windows prompt");
                 detail: root.release ? (root.fa ? "محدودیت‌های اکو و توربوی برنامه لغو می‌شوند." : "RimePilot will release its Eco limits and Turbo settings.")
                     : root.kind == 4 ? (root.fa ? "تغییر بعد از راه‌اندازی مجدد اعمال می‌شود." : "Windows will use the new graphics mode after a restart.")
+                    : root.control && !root.portable ? (root.fa ? "سرویس با تأیید شما شروع می‌شود و با پایان کنترل متوقف می‌شود. داشبورد دسترسی عادی دارد." : "Starts only for this session. The dashboard keeps standard access and the service stops when control ends.")
                     : (root.fa ? "فقط بخش سخت‌افزار مجوز مدیر می‌گیرد. برنامه را عادی اجرا کنید." : "Only the hardware helper needs administrator access. Always open the dashboard normally.");
             }
             if !root.review: AccessStep {
@@ -89,14 +93,21 @@ export component AccessSheet inherits FocusScope {
                     : (root.fa ? "پس از بررسی حسگرها، تنظیمات این مدل اعمال می‌شود. در صورت قطع جلسهٔ قبل، فقط بازیابی انجام می‌شود." : "After sensor checks, saved settings for this model apply. An interrupted session runs recovery only.");
             }
             if root.control: Rectangle {
-                y: 260px; height: 56px; border-radius: 11px; background: Ink.tint;
+                y: 260px; height: 56px; border-radius: 11px;
+                private property <color> tone: root.scanning ? Ink.gold : root.competing == "" ? Ink.sage : Ink.rose;
+                background: self.tone.with-alpha(0.09);
+                border-width: 1px; border-color: self.tone.with-alpha(0.23);
+                Symbol {
+                    width: 19px; x: root.fa ? parent.width - 32px : 13px;
+                    tone: parent.tone; source: @image-url("../../assets/icons/Pulse.svg");
+                }
                 Label {
-                    width: parent.width - 26px; wrap: word-wrap; color: Ink.soft;
+                    width: parent.width - 56px; x: root.fa ? 13px : 43px; wrap: word-wrap; color: Ink.soft;
                     horizontal-alignment: root.fa ? right : left;
                     text: root.scanning ? (root.fa ? "در حال بررسی تداخل…" : "Checking for competing tools…")
                         : root.competing == "?" ? (root.fa ? "بررسی ممکن نشد. برنامه‌های دیگر کنترل فن را ببندید." : "Check unavailable. Close other fan utilities before continuing.")
                         : root.competing != "" ? (root.fa ? "ابتدا این برنامه‌ها را ببندید  " : "Close these tools first  ·  ") + root.competing
-                        : (root.fa ? "برای جلوگیری از تداخل، سایر ابزارهای کنترل فن را ببندید." : "Close other fan utilities to avoid conflicting commands.");
+                        : (root.fa ? "ابزارهای دیگر کنترل فن را ببندید. با انتقال برنامه به کنار ساعت، کنترل فعال می‌ماند." : "Close other fan utilities first. Control stays active in the tray until you end the session or exit RimePilot.");
                 }
             }
             if root.review: Label {
@@ -110,10 +121,11 @@ export component AccessSheet inherits FocusScope {
             }
             Action {
                 width: 166px; height: 40px; x: root.fa ? 0px : parent.width - self.width; y: parent.height - 65px;
-                filled: true; primary: true; available: !root.control || !root.scanning;
+                filled: true; primary: true; available: !root.control || (!root.scanning && root.ready);
                 label: root.review ? (root.copied ? (root.fa ? "کپی شد" : "Copied") : (root.fa ? "کپی گزارش" : "Copy report"))
                     : root.release ? (root.fa ? "پایان کنترل" : "End control")
                     : root.kind == 4 ? (root.fa ? "ذخیره" : "Save")
+                    : root.control ? (root.fa ? "شروع کنترل" : "Start control")
                     : (root.fa ? "ادامه" : "Continue");
                 hit => {
                     if (root.review) { report-box.select-all(); report-box.copy(); root.copied = true; }

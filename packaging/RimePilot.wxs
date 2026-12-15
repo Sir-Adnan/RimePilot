@@ -1,46 +1,86 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" Name="RimePilot" Manufacturer="Sir-Adnan" Language="1033"
+  <Product Id="*" Name="RimePilot" Manufacturer="Sir-Adnan" Language="1033" Codepage="1256"
            Version="$(var.Version)" UpgradeCode="B486C0A2-9A2F-446D-88B5-B4ADEE313F74">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"/>
-    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer RimePilot is installed. Exit and uninstall it before installing an earlier release."/>
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" InstallPrivileges="elevated"/>
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer RimePilot is installed. Exit and uninstall it before installing an earlier release."/>
+    <!-- Keep local builds of one version from sharing component and service ownership. -->
+    <Upgrade Id="B486C0A2-9A2F-446D-88B5-B4ADEE313F74">
+      <UpgradeVersion Minimum="$(var.Version)" Maximum="$(var.Version)" IncludeMinimum="yes" IncludeMaximum="yes"
+                      OnlyDetect="yes" Property="SAMEVERSIONFOUND"/>
+    </Upgrade>
+    <Condition Message="Another build of this version is installed. Disable startup, exit RimePilot and uninstall that build first. Your profiles stay in AppData.">Installed OR ACTION="ADMIN" OR NOT SAMEVERSIONFOUND</Condition>
     <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>
-    <Condition Message="RimePilot requires 64-bit Windows 10 or later.">Installed OR (VersionNT64 AND WindowsBuild &gt;= 9600)</Condition>
+    <Condition Message="RimePilot requires x64 Windows 10 or later.">Installed OR (VersionNT64 AND WindowsBuild &gt;= 9600)</Condition>
     <Icon Id="Wing.ico" SourceFile="RimePilot.ico"/>
     <Property Id="ARPPRODUCTICON" Value="Wing.ico"/>
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/Sir-Adnan/RimePilot"/>
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown"/>
+    <!-- Do not upgrade across install scopes or take over a developer service. -->
+    <Property Id="LEGACYCLIENT">
+      <RegistrySearch Id="PerUser" Root="HKCU" Key="Software\RimePilot\Installer" Name="Client" Type="raw" Win64="yes"/>
+    </Property>
+    <Property Id="SERVICEIMAGE">
+      <RegistrySearch Id="Image" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\RimePilotControl" Name="ImagePath" Type="raw" Win64="yes"/>
+    </Property>
+    <Property Id="CONTROLACCOUNT">
+      <RegistrySearch Id="Owner" Root="HKLM" Key="Software\RimePilot\Setup" Name="Owner" Type="raw" Win64="yes"/>
+    </Property>
+    <Condition Message="Exit RimePilot and uninstall the earlier per-user version in Windows Settings first. Your profiles stay in AppData.">Installed OR ACTION="ADMIN" OR NOT LEGACYCLIENT</Condition>
+    <Condition Message="Use the account that installed RimePilot. Remove any separate development service before setup.">ACTION="ADMIN" OR (Installed AND REMOVE="ALL") OR (UserSID AND UserSID &lt;&gt; "S-1-5-18" AND (NOT SERVICEIMAGE OR CONTROLACCOUNT=UserSID))</Condition>
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="LocalAppDataFolder">
-        <Directory Id="Programs" Name="Programs">
-          <Directory Id="INSTALLDIR" Name="RimePilot">
-            <Component Id="Client" Guid="362C466F-9902-41FC-9535-AE2258E09230">
-              <RegistryValue Root="HKCU" Key="Software\RimePilot\Installer" Name="Client" Type="string" Value="[ProductVersion]" KeyPath="yes"/>
-              <File Id="Exe" Source="payload\RimePilot.exe" Checksum="yes">
-                <Shortcut Id="Dashboard" Directory="ProgramMenuFolder" Name="RimePilot" WorkingDirectory="INSTALLDIR" Icon="Wing.ico"/>
-              </File>
-              <RemoveFolder Id="RemoveApp" Directory="INSTALLDIR" On="uninstall"/>
-            </Component>
-            <Component Id="Resources" Guid="8B30636B-96F2-40D2-AE2F-412C64E8D124">
-              <RegistryValue Root="HKCU" Key="Software\RimePilot\Installer" Name="Resources" Type="string" Value="[ProductVersion]" KeyPath="yes"/>
-              <File Source="payload\LICENSE.txt"/>
-              <File Source="payload\ThirdParty.txt"/>
-              <File Source="payload\ChakraPetch-OFL.txt"/>
-              <File Source="payload\Ario-OFL.txt"/>
-              <File Source="payload\Icons.txt"/>
-              <File Source="payload\PredatorKey.ps1"/>
-              <File Source="payload\StartHere.txt"/>
-            </Component>
-          </Directory>
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="AppFolder" Name="RimePilot">
+          <Component Id="Client" Guid="*" Win64="yes">
+            <RegistryValue Root="HKLM" Key="Software\RimePilot\Setup" Name="Language" Type="string" Value="[RPLANGUAGE]"/>
+            <File Id="Exe" Source="payload\RimePilot.exe" Checksum="yes" KeyPath="yes">
+              <Shortcut Id="Dashboard" Directory="ProgramMenuFolder" Name="RimePilot" WorkingDirectory="AppFolder" Icon="Wing.ico"/>
+            </File>
+          </Component>
+          <Component Id="DesktopLink" Guid="9D92069D-E044-4E33-A7B7-16927700AC2E" Win64="yes">
+            <Shortcut Id="Desktop" Directory="DesktopFolder" Name="RimePilot" Target="[#Exe]" WorkingDirectory="AppFolder" Icon="Wing.ico"/>
+            <RegistryValue Root="HKLM" Key="Software\RimePilot\Setup" Name="Desktop" Type="integer" Value="1" KeyPath="yes"/>
+          </Component>
+          <Component Id="Controller" Guid="47C912D6-05CE-436A-82FF-5AC1D6512B95" Win64="yes">
+            <File Id="ServiceExe" Source="RimePilotService.exe" Checksum="yes" KeyPath="yes"/>
+            <RegistryValue Root="HKLM" Key="Software\RimePilot\Setup" Name="Owner" Type="string" Value="[UserSID]"/>
+            <ServiceInstall Id="Control" Name="RimePilotControl" DisplayName="RimePilot Hardware Control"
+                            Type="ownProcess" Start="demand" ErrorControl="normal" Vital="yes"
+                            Arguments="--owner [UserSID]" Description="Runs during approved control sessions on supported laptops.">
+              <PermissionEx Id="ControlRights" Sddl="D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x15;;;&lt;[%USERDOMAIN]\[%USERNAME]&gt;)"/>
+              <ServiceConfig OnInstall="yes" OnReinstall="yes">
+                <RequiredPrivilege>SeChangeNotifyPrivilege</RequiredPrivilege>
+                <RequiredPrivilege>SeImpersonatePrivilege</RequiredPrivilege>
+              </ServiceConfig>
+            </ServiceInstall>
+            <ServiceControl Id="StopControl" Name="RimePilotControl" Stop="both" Remove="uninstall" Wait="yes"/>
+          </Component>
+          <Component Id="Resources" Guid="D0A97014-45E4-4677-9EEE-AC290F7F1B40" Win64="yes">
+            <File Source="payload\LICENSE.txt" KeyPath="yes"/>
+            <File Source="payload\ThirdParty.txt"/>
+            <File Source="payload\ChakraPetch-OFL.txt"/>
+            <File Source="payload\Ario-OFL.txt"/>
+            <File Source="payload\Icons.txt"/>
+            <File Source="payload\PredatorKey.ps1"/>
+            <File Source="payload\StartHere.txt"/>
+          </Component>
         </Directory>
       </Directory>
       <Directory Id="ProgramMenuFolder"/>
+      <Directory Id="DesktopFolder"/>
     </Directory>
-    <Feature Id="RimePilot" Title="RimePilot" Level="1">
+    <Feature Id="RimePilot" Title="RimePilot" Description="Full setup includes both options below. The dashboard opens with standard access. Turn on automatic control later in Settings." Level="1" Display="expand" Absent="disallow" AllowAdvertise="no">
       <ComponentRef Id="Client"/>
       <ComponentRef Id="Resources"/>
+      <Feature Id="Hardware" Title="Windows service" Level="1" AllowAdvertise="no" Description="Required for hardware control on supported laptops. Starts on demand for the installing account. Leave out for monitoring only.">
+        <ComponentRef Id="Controller"/>
+      </Feature>
+      <Feature Id="Shortcut" Title="Desktop shortcut" Level="1" AllowAdvertise="no" Description="Add a RimePilot shortcut to the shared Windows desktop. A Start menu shortcut is always included.">
+        <ComponentRef Id="DesktopLink"/>
+      </Feature>
     </Feature>
-    <UIRef Id="WixUI_Minimal"/>
+    <?include Setup.wxi?>
+    <UIRef Id="WixUI_FeatureTree"/>
     <WixVariable Id="WixUILicenseRtf" Value="license.rtf"/>
     <WixVariable Id="WixUIBannerBmp" Value="banner.bmp"/>
     <WixVariable Id="WixUIDialogBmp" Value="dialog.bmp"/>

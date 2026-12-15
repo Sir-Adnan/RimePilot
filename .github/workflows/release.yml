@@ -16,7 +16,7 @@ jobs:
       - name: Build and verify native desktop
         shell: pwsh
         run: ./scripts/build.ps1 -Test -Lint
-      - name: Build per-user MSI and portable ZIP
+      - name: Build full Windows MSI and portable ZIP
         shell: pwsh
         run: |
           ./packaging/build.ps1

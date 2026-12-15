@@ -1,6 +1,7 @@
 //! Session transport, helper launch and non-blocking client.
 mod pipe;
-pub use pipe::{connect, elevated, receive, send, BatteryRequest, FrameChannel};
+pub mod service;
+pub use pipe::{connect, connect_portable, elevated, receive, send, BatteryRequest, FrameChannel};
 use serde_json::{json, Value};
 use std::{
     io,
@@ -25,6 +26,14 @@ pub fn standard_user() -> bool {
 pub fn session_notice(reason: &str, fa: bool) -> Option<&'static str> {
     let (en, persian) = match reason {
         "cancelled" => ("Windows approval cancelled · Monitoring only", "تأیید ویندوز لغو شد · فقط پایش"),
+        "service-unavailable" => (
+            "Service unavailable · Check Control access in Settings.",
+            "سرویس در دسترس نیست · مدیریت دسترسی را در تنظیمات بررسی کنید.",
+        ),
+        "startup-skipped" => (
+            "Automatic control skipped · Check power, other utilities and recovery.",
+            "کنترل خودکار شروع نشد · برق، ابزارهای دیگر و وضعیت بازیابی را بررسی کنید.",
+        ),
         "helper-unavailable" => (
             "Close other RimePilot sessions and approve with the same Windows account.",
             "جلسه‌های دیگر رایم‌پایلوت را ببندید و با همان حساب ویندوز تأیید کنید.",
@@ -78,6 +87,41 @@ pub fn session_notice(reason: &str, fa: bool) -> Option<&'static str> {
     Some(if fa { persian } else { en })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Startup {
+    AutoAc,
+    AutoAlways,
+    LastAc,
+}
+
+impl Startup {
+    #[must_use]
+    pub fn ac_only(self) -> bool {
+        self != Self::AutoAlways
+    }
+
+    #[must_use]
+    pub fn handshake(self) -> Value {
+        match self {
+            Self::LastAc => json!(["sign-in", "last-ac"]),
+            _ => json!(["sign-in", self.ac_only()]),
+        }
+    }
+
+    #[must_use]
+    pub fn parse(command: &Value) -> Option<Self> {
+        [Self::AutoAc, Self::AutoAlways, Self::LastAc].into_iter().find(|mode| mode.handshake() == *command)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Access {
+    Service,
+    Portable,
+    Auto,
+    SignIn(Startup),
+}
+
 pub struct Client {
     checking: Arc<AtomicBool>,
     tx: SyncSender<Value>,
@@ -85,14 +129,22 @@ pub struct Client {
 }
 impl Client {
     #[must_use]
-    pub fn open(wake: impl Fn() + Send + 'static) -> Self {
-        Self::launch(false, wake)
+    pub fn open(
+        access: Access,
+        wake: impl Fn() + Send + 'static,
+        approved: impl Fn() -> bool + Send + 'static,
+    ) -> Self {
+        Self::launch(Some(access), wake, approved)
     }
     #[must_use]
     pub fn observe(wake: impl Fn() + Send + 'static) -> Self {
-        Self::launch(true, wake)
+        Self::launch(None, wake, || true)
     }
-    fn launch(read_only: bool, wake: impl Fn() + Send + 'static) -> Self {
+    fn launch(
+        access: Option<Access>,
+        wake: impl Fn() + Send + 'static,
+        approved: impl Fn() -> bool + Send + 'static,
+    ) -> Self {
         let (tx, commands) = mpsc::sync_channel(16);
         let (out, replies) = mpsc::sync_channel(16);
         let checking = Arc::new(AtomicBool::new(false));
@@ -102,7 +154,19 @@ impl Client {
                 unsafe {
                     CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
                 }
-                let file = pipe::launch(read_only)?;
+                if !approved() {
+                    return Ok(());
+                }
+                let read_only = access.is_none();
+                let portable =
+                    access == Some(Access::Portable) || (access == Some(Access::Auto) && service::portable());
+                let file = if portable {
+                    pipe::launch_portable()?
+                } else if !read_only {
+                    service::launch().map_err(|_| io::Error::other("service-unavailable"))?
+                } else {
+                    pipe::launch_sensors()?
+                };
                 connected.store(true, Ordering::Release);
                 wake();
                 if !read_only {
@@ -115,19 +179,30 @@ impl Client {
                     }
                 }
                 // A dashboard closed during UAC or validation cannot activate a profile.
-                if !matches!(commands.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                if !approved() || !matches!(commands.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                     return Ok(());
                 }
-                let mut command = if read_only { json!(["observe", 1]) } else { json!(["start", 1]) };
+                let mut command = match access {
+                    None => json!(["observe", 1]),
+                    Some(Access::Service | Access::Portable) => json!(["start", 1]),
+                    Some(Access::Auto) => json!(["sign-in", false]),
+                    Some(Access::SignIn(policy)) => policy.handshake(),
+                };
                 loop {
+                    if !approved() {
+                        return Ok(());
+                    }
                     pipe::send(&file, &command)?;
-                    let data = pipe::reply(&file, Duration::from_secs(20))?;
+                    let mut data = pipe::reply(&file, Duration::from_secs(20))?;
                     if let Some(reason) = data["ended"].as_str().or(data["denied"].as_str()) {
                         return Err(io::Error::other(reason.to_owned()));
                     }
+                    if !read_only && data["caps"].is_object() {
+                        data["caps"]["service"] = json!(!portable);
+                    }
                     if !data.is_null() {
                         if out.try_send(Ok(data)).is_err() {
-                            return Err(io::Error::other("Dashboard unavailable"));
+                            return Err(io::Error::other("Session unavailable"));
                         }
                         wake();
                     }

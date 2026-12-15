@@ -4,6 +4,40 @@ import { WorkspaceData } from "workspace.slint";
 
 import { Airflow } from "../animations/airflow.slint";
 
+// A single transition per change, with no idle pulse or polling.
+component ControlBadge inherits Rectangle {
+    in property <WorkspaceData> data;
+    in property <bool> fa;
+    out property <bool> hovered: hit.has-hover;
+    private property <bool> fallback: data.live && data.fallback;
+    private property <color> tone: fallback ? #ffb79b : data.pending ? #ffcf92 :
+        data.live ? #85edc9 : data.observing ? #acd4ff : #d1d6e5;
+    private property <float> lift: hovered ? 1 : 0;
+    animate lift {duration:Motion.fast; easing:ease-out;}
+    animate tone {duration:Motion.glide; easing:ease-out;}
+    width: 148px; height: 30px;
+    background: @linear-gradient(112deg, #121929f5, #101623cf);
+    border-width: 1px; border-radius: 15px;
+    border-color: tone.with-alpha(0.23 + lift * 0.26);
+    Rectangle {
+        width: 16px; height: self.width; x: root.fa ? parent.width - 26px : 10px;
+        background: root.tone.with-alpha(0.12 + root.lift * 0.06);
+        border-radius: 8px; transform-scale: 1 + root.lift * 0.14;
+        Rectangle {width: 6px; height: self.width; border-radius: 3px; background: root.tone;}
+    }
+    Label {
+        width: parent.width - 41px; x: root.fa ? 10px : 31px;
+        font-size: 12px; font-weight: 600; color: root.tone;
+        horizontal-alignment: center;
+        text: root.data.pending ? (root.data.checking ? (root.fa ? "بررسی دستگاه" : "Verifying device") : (root.fa ? "در انتظار تأیید" : "Awaiting approval"))
+            : root.fallback ? (root.fa ? "فن خودکار" : "Fan fallback")
+            : root.data.live ? (root.fa ? "کنترل فعال" : "Control active")
+            : root.data.observing ? (root.fa ? "پایش حسگرها" : "Sensors active")
+            : (root.fa ? "فقط پایش" : "Read only");
+    }
+    hit := TouchArea {mouse-cursor: help;}
+}
+
 export component Profiles inherits Rectangle {
     in property <bool> fa;
     in property <WorkspaceData> data;
@@ -37,6 +71,12 @@ export component Profiles inherits Rectangle {
     Spotlight {
         active: surface.has-hover && !root.paused && Motion.smooth;
         px: surface.mouse-x; py: surface.mouse-y; tone: root.accent; corner: 0px;
+    }
+    badge := ControlBadge {
+        x: root.fa ? root.inset : parent.width - self.width - root.inset;
+        y: parent.height * 0.155 - self.height / 2 - (self.hovered ? 1px : 0px);
+        animate y {duration: Motion.fast; easing:ease-out;}
+        data: root.data; fa: root.fa;
     }
     Rectangle {
         x: root.fa ? parent.width - self.width - root.inset : root.inset;
@@ -74,6 +114,9 @@ export component Profiles inherits Rectangle {
         Label {
             width: parent.width; height: 25px; y: parent.height * 0.56 - 12px;
             text: root.data.pending ? root.data.note
+                : badge.hovered && root.data.via-service && !root.data.fallback ? (root.fa ? "کنترل فعال با سرویس ویندوز" : "Connected via Windows service")
+                : badge.hovered && root.data.live && !root.data.fallback ? (root.fa ? "کنترل در کنار ساعت هم فعال می‌ماند" : "Control stays active in the system tray")
+                : badge.hovered && root.data.can-enable ? (root.fa ? "داشبورد بدون دسترسی مدیر اجرا می‌شود" : "The dashboard runs without administrator access")
                 : root.monitor ? (root.fa ? "فقط پایش · بدون تغییر تنظیمات دستگاه" : "Read only  ·  Hardware settings stay unchanged")
                 : root.data.fallback ? (root.fa ? "فن خودکار  ·  در انتظار دمای پایدار" : "Fans on Auto  ·  Waiting for stable readings")
                 : root.over < 0 && Gaming.mode == 2 && Gaming.reason == "thermal" ? (root.fa ? "کنترل دما · منحنی فن متعادل" : "Thermal guard  ·  Balanced fans")
@@ -84,7 +127,7 @@ export component Profiles inherits Rectangle {
                 : root.focus-mode >= 0 ? root.hints[root.focus-mode]
                 : root.data.live ? (root.fa ? "تنظیم جداگانهٔ فن‌ها و گرافیک" : "Individual fan and GPU settings")
                 : root.data.observing ? (root.fa ? "پایش حسگرها بدون تغییر تنظیمات" : "Sensor access active  ·  Read only")
-                : root.data.can-enable ? (root.fa ? "کنترل را فعال و درخواست ویندوز را تأیید کنید" : "Select Enable control, then approve in Windows")
+                : root.data.can-enable ? (root.fa ? "برای بررسی دسترسی، فعال‌سازی کنترل را بزنید" : "Select Enable control to review access")
                 : (root.fa ? "فقط خواندنی  ·  کنترل غیرفعال" : "Read only  ·  Controls locked");
             font-size: parent.height < 165px ? 13px : 14px; color: #c8d1df;
             horizontal-alignment: root.fa ? right : left;

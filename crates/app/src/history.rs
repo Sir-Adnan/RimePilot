@@ -31,6 +31,47 @@ fn tangent(before: f32, after: f32) -> f32 {
 }
 
 impl History {
+    /// Compact, display-only handoff. Instant has no cross-process epoch.
+    pub fn export(&self, now: Instant) -> Vec<(u64, &str, [i32; 2])> {
+        self.points
+            .iter()
+            .map(|p| (now.duration_since(p.when).as_millis() as u64, p.label.as_str(), p.values))
+            .collect()
+    }
+
+    pub fn restore(&mut self, data: &serde_json::Value, elapsed: u64, max: i32) {
+        let Some(rows) = data.as_array().filter(|v| v.len() <= 301) else { return };
+        let now = Instant::now();
+        let mut prior = History::default();
+        for row in rows {
+            let Ok((age, label, values)) = serde_json::from_value::<(u64, String, [i32; 2])>(row.clone()) else {
+                return;
+            };
+            let ms = elapsed.saturating_add(age);
+            if ms > 300_000 {
+                continue;
+            }
+            let Some(when) = now.checked_sub(Duration::from_millis(ms)) else { continue };
+            if label.len() != 8
+                || !label
+                    .bytes()
+                    .enumerate()
+                    .all(|(i, c)| if matches!(i, 2 | 5) { c == b':' } else { c.is_ascii_digit() })
+                || !values.iter().all(|v| (-1..=max).contains(v))
+                || prior.points.back().is_some_and(|p| p.when > when)
+            {
+                return;
+            }
+            if self.points.front().is_none_or(|p| when < p.when) {
+                prior.push(Point { when, label: label.into(), values });
+            }
+        }
+        for point in self.points.drain(..) {
+            prior.push(point);
+        }
+        *self = prior;
+    }
+
     pub fn append(&mut self, cpu: i32, ram: i32) {
         let time = unsafe { GetLocalTime() };
         self.push(Point {
@@ -246,6 +287,23 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn handoff_preserves_labels_without_bridging_idle_time_or_stale_samples() {
+        let mut old = History::default();
+        old.append(55, -1);
+        let rows = serde_json::json!(old.export(Instant::now()));
+        let mut current = History::default();
+        current.append(74, 54);
+        current.restore(&rows, 12_000, 100);
+        assert_eq!(current.points.front().unwrap().label, old.points[0].label);
+        let trace = current.trace(0, 60, 100);
+        assert_eq!(trace.count, 2);
+        assert!(!trace.connected);
+        assert_eq!(current.trace(1, 60, 100).count, 1);
+        current.restore(&rows, 300_001, 100);
+        current.restore(&serde_json::json!([[100, "12:00:00", [250, 0]]]), 100, 100);
+        assert_eq!(current.points.len(), 2);
+    }
     fn point(start: Instant, seconds: u64, cpu: i32) -> Point {
         Point { when: start + Duration::from_secs(seconds), values: [cpu, 52], label: seconds.to_string().into() }
     }

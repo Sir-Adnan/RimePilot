@@ -3,6 +3,7 @@
 use super::{
     pipe,
     recovery::{self, Recovery, ECO, EVENTS, FANS, TURBO},
+    Startup,
 };
 use crate::{
     controller::{Backend, Capabilities, Controller, Error, TurboButton},
@@ -74,6 +75,9 @@ struct Session<B: Backend> {
     game: Option<Game>,
     save_settings: fn(&settings::Settings) -> io::Result<()>,
     saved: bool,
+    // Preserve a previously saved effect across non-lighting edits after Auto.
+    // It must never enter live settings or be applied on resume.
+    saved_lighting: Option<(crate::protocol::KbBacklight, [crate::protocol::Rgb; crate::protocol::KB_ZONES])>,
     poll_button: bool,
     status: Option<String>,
     changed: bool,
@@ -97,6 +101,7 @@ impl<B: Backend> Session<B> {
             game: None,
             save_settings: settings::save,
             saved: false,
+            saved_lighting: None,
             status: None,
             changed: true,
             poll_button: false,
@@ -165,6 +170,54 @@ impl<B: Backend> Session<B> {
         }
     }
 
+    fn start_automatic(
+        &mut self,
+        current: settings::Settings,
+        saved: Option<settings::Settings>,
+        policy: Startup,
+        power: (bool, Option<u8>),
+    ) {
+        self.ctl.power.update(false, None);
+        self.ctl.power.update(power.0, power.1);
+        self.saved_lighting = saved.as_ref().filter(|s| s.restore_kb_lighting).map(|s| (s.kb, s.zones));
+        self.ctl.settings = automatic(current, saved, policy);
+        self.apply_startup();
+        if self.ended.is_none() {
+            self.watch();
+        }
+    }
+
+    // Sign-in never restores unrelated firmware preferences, even after sleep.
+    fn apply_startup(&mut self) {
+        use crate::controller::part;
+        if !self.arm(FANS | TURBO | recovery::profile(&self.ctl.settings)) {
+            return;
+        }
+        self.ctl.prime_mode_curve();
+        if self.ctl.apply(part::FANS | part::TURBO | part::GPU).is_err() {
+            self.end("recovery-stopped");
+            return;
+        }
+        if !self.sync_eco() {
+            return;
+        }
+        self.commit_profile();
+    }
+
+    fn sync_eco(&mut self) -> bool {
+        if self.ctl.settings.eco {
+            match self.ctl.sync_limits() {
+                Ok(Some(note)) => self.status = Some(note),
+                Ok(None) => {}
+                Err(_) => {
+                    self.end("recovery-stopped");
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     fn restore(&mut self) {
         // Restore also writes both fan groups for a saved manual profile.
         if !self.arm(FANS | recovery::profile(&self.ctl.settings)) {
@@ -181,15 +234,8 @@ impl<B: Backend> Session<B> {
             self.end("recovery-stopped");
             return;
         }
-        if self.ctl.settings.eco {
-            match self.ctl.sync_limits() {
-                Ok(Some(note)) => self.status = Some(note),
-                Ok(None) => {}
-                Err(_) => {
-                    self.end("recovery-stopped");
-                    return;
-                }
-            }
+        if !self.sync_eco() {
+            return;
         }
         self.commit_profile();
         if self.ended.is_none() && changed && !self.save() {
@@ -228,6 +274,13 @@ impl<B: Backend> Session<B> {
             // Saving e.g. lighting during a game must preserve the permanent mode.
             settings.eco = game.previous == "eco";
             settings.balanced = game.previous == "balanced";
+        }
+        if !settings.restore_kb_lighting {
+            if let Some((kb, zones)) = self.saved_lighting {
+                settings.kb = kb;
+                settings.zones = zones;
+                settings.restore_kb_lighting = true;
+            }
         }
         (self.save_settings)(&settings).is_ok()
     }
@@ -317,6 +370,8 @@ impl<B: Backend> Session<B> {
         if resumed && self.ended.is_none() {
             if self.saved {
                 self.restore();
+            } else if self.game.is_none() && self.ctl.active_curve().is_some() {
+                self.apply_startup();
             }
             if self.ended.is_none() {
                 self.watch();
@@ -490,6 +545,14 @@ impl<B: Backend> Session<B> {
                 caps["watch"] = json!(self.turbo_available());
                 out["caps"] = caps;
             }
+            "peek" if arg.is_null() => {
+                // A parked dashboard has no ongoing subscription. Send only
+                // temperatures and RPMs, and keep pending state changes intact.
+                out["peek"] = json!({"samples":crate::device::acer::sensor_values(&self.ctl)});
+                if self.status.is_none() && !self.changed {
+                    return out;
+                }
+            }
             "heartbeat" | "sample" => {
                 if key == "sample" {
                     out = sample(&self.ctl);
@@ -560,17 +623,87 @@ fn verify() -> Result<(Wmi, Capabilities), String> {
     }
     Ok((wmi, caps))
 }
-fn open(wmi: Wmi, caps: Capabilities) -> Result<Session<Wmi>, String> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Activation {
+    Manual,
+    SignIn(Startup),
+}
+
+fn sign_in_allowed(ac_only: bool, power: Option<bool>, pending: bool, clean: bool) -> bool {
+    !pending && clean && power.is_some_and(|ac| ac || !ac_only)
+}
+
+// Start from the device's current state. Never import an unattended Turbo,
+// custom fan curve, GPU boost or a previous keyboard effect.
+fn automatic(
+    mut current: settings::Settings,
+    saved: Option<settings::Settings>,
+    policy: Startup,
+) -> settings::Settings {
+    current.fan_mode = [crate::protocol::FanMode::Auto; 2];
+    current.turbo = false;
+    current.gpu_oc = crate::protocol::GpuOc::Normal;
+    current.eco = false;
+    current.balanced = false;
+    current.restore_kb_lighting = false;
+    if let Some(saved) = saved {
+        // Only a stock preset may run unattended. The underlying manual
+        // controls, lighting, and overclock are never part of that preset.
+        if policy == Startup::LastAc && !saved.turbo && saved.eco != saved.balanced {
+            let stock = settings::Settings::default();
+            current.eco = saved.eco && saved.eco_curve == stock.eco_curve && saved.eco_gpu_mhz == stock.eco_gpu_mhz;
+            current.balanced = saved.balanced && saved.balanced_curve == stock.balanced_curve;
+        }
+        current.turbo_button = saved.turbo_button;
+        current.eco_curve = saved.eco_curve;
+        current.eco_gpu_mhz = saved.eco_gpu_mhz;
+        current.balanced_curve = saved.balanced_curve;
+        current.fan_pct = saved.fan_pct;
+    }
+    current
+}
+
+fn open(
+    wmi: Wmi,
+    caps: Capabilities,
+    activation: Activation,
+    active: &impl Fn() -> bool,
+) -> Result<Session<Wmi>, String> {
     let mut recovery = Recovery::load().map_err(|_| "recovery-storage")?;
-    if !recovery.interrupted() && crate::eco_limits::legacy_plan_pending() {
+    let legacy = !recovery.interrupted() && crate::eco_limits::legacy_plan_pending();
+    if let Activation::SignIn(policy) = activation {
+        if !sign_in_allowed(
+            policy.ac_only(),
+            crate::system::reported_power().0,
+            legacy || recovery.interrupted(),
+            crate::conflicts::active_tools().is_ok_and(|tools| tools.is_empty()),
+        ) {
+            return Err("startup-skipped".into());
+        }
+    }
+    if legacy {
         recovery.arm(ECO).map_err(|_| "recovery-storage")?;
     }
     let mut ctl = Controller::new(wmi, caps, settings::Settings::default());
     ctl.read_power = Some(power_status);
     ctl.limiter = Box::new(WindowsEcoLimiter);
     let mut session = Session::new(ctl, recovery);
-    let saved = if session.recovery.interrupted() { None } else { settings::load().map_err(|_| "profile-storage")? };
-    session.start(saved, power_status());
+    if let Activation::SignIn(policy) = activation {
+        let current = session.ctl.read_state();
+        let saved = settings::load().map_err(|_| "profile-storage")?;
+        let (Some(ac), pct) = crate::system::reported_power() else { return Err("startup-skipped".into()) };
+        if !active() || (policy.ac_only() && !ac) {
+            return Err("startup-skipped".into());
+        }
+        session.start_automatic(current, saved, policy, (ac, pct));
+    } else {
+        let saved =
+            if session.recovery.interrupted() { None } else { settings::load().map_err(|_| "profile-storage")? };
+        if !active() {
+            return Err("lost-control".into());
+        }
+        session.start(saved, power_status());
+    }
     Ok(session)
 }
 // This role never constructs Session, loads preferences or subscribes to events.
@@ -592,7 +725,7 @@ fn negotiate<T>(
     out: &mpsc::SyncSender<Value>,
     read_only: bool,
     inspect: impl FnOnce() -> Result<T, String>,
-) -> Option<T> {
+) -> Option<(T, Activation)> {
     let request = || match rx.recv_timeout(Duration::from_secs(10)) {
         Ok(Input::Request(message)) => Some(message),
         _ => None,
@@ -609,13 +742,18 @@ fn negotiate<T>(
             return None;
         }
     };
-    if !read_only {
+    let activation = if read_only {
+        Activation::Manual
+    } else {
         out.send(json!({"verified":true})).ok()?;
-        if request()? != json!(["start", 1]) {
-            return None;
+        let command = request()?;
+        if command == json!(["start", 1]) {
+            Activation::Manual
+        } else {
+            Activation::SignIn(Startup::parse(&command)?)
         }
-    }
-    Some(pair)
+    };
+    Some((pair, activation))
 }
 
 pub(super) fn observe(file: File) -> io::Result<()> {
@@ -624,7 +762,7 @@ pub(super) fn observe(file: File) -> io::Result<()> {
     std::thread::spawn(move || {
         let _ = transport(&file, &tx, &answers);
     });
-    let Some((hw, caps)) = negotiate(&rx, &out, true, verify) else { return Ok(()) };
+    let Some(((hw, caps), _)) = negotiate(&rx, &out, true, verify) else { return Ok(()) };
     let ctl = Controller::new(hw, caps, settings::Settings::default());
     let mut packet = readings(&ctl);
     packet["probe"] = json!("observing");
@@ -637,7 +775,7 @@ pub(super) fn observe(file: File) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn serve(file: File) -> io::Result<()> {
+pub(super) fn serve(file: File, active: impl Fn() -> bool) -> io::Result<()> {
     let (tx, rx) = mpsc::sync_channel(8);
     let (out, answers) = mpsc::sync_channel(1);
     let io_tx = tx.clone();
@@ -645,8 +783,11 @@ pub(super) fn serve(file: File) -> io::Result<()> {
         let _ = transport(&file, &io_tx, &answers);
         let _ = io_tx.send(Input::Disconnected);
     });
-    let Some((hw, caps)) = negotiate(&rx, &out, false, verify) else { return Ok(()) };
-    let mut s = match open(hw, caps) {
+    let Some(((hw, caps), activation)) = negotiate(&rx, &out, false, verify) else { return Ok(()) };
+    if !active() {
+        return Ok(());
+    }
+    let mut s = match open(hw, caps, activation, &active) {
         Ok(s) => s,
         Err(reason) => {
             let _ = out.send(json!({"denied":reason}));
@@ -658,7 +799,7 @@ pub(super) fn serve(file: File) -> io::Result<()> {
     if s.ended.is_none() {
         std::thread::spawn(move || listen(&tx));
     }
-    run_loop(&mut s, &rx, &out, Duration::from_secs(1))
+    run_loop(&mut s, &rx, &out, Duration::from_secs(1), active)
 }
 
 fn run_loop<B: Backend>(
@@ -666,12 +807,13 @@ fn run_loop<B: Backend>(
     rx: &mpsc::Receiver<Input>,
     out: &mpsc::SyncSender<Value>,
     interval: Duration,
+    active: impl Fn() -> bool,
 ) -> io::Result<()> {
     let mut missed = 0;
     let start = Instant::now();
     let mut next = start + interval;
     let mut curve = start + Duration::from_secs(2);
-    loop {
+    while active() {
         let now = Instant::now();
         if now >= next {
             // Count wakeups so time spent asleep does not expire the session.
@@ -692,7 +834,11 @@ fn run_loop<B: Backend>(
             s.tick();
             curve = Instant::now() + Duration::from_secs(2);
         }
-        match rx.recv_timeout(next.min(curve).saturating_duration_since(Instant::now())) {
+        let incoming = rx.recv_timeout(next.min(curve).saturating_duration_since(Instant::now()));
+        if !active() {
+            break;
+        }
+        match incoming {
             Ok(Input::Request(command)) => {
                 let Some([Value::String(key), arg]) = command.as_array().map(Vec::as_slice) else { break };
                 if key == "start" {
@@ -714,6 +860,16 @@ mod tests {
     use super::*;
     use crate::{controller::mock::Mock, protocol::Sensor};
     #[test]
+    fn unattended_control_requires_known_power_no_conflict_and_no_recovery() {
+        for ac_only in [true, false] {
+            assert!(sign_in_allowed(ac_only, Some(true), false, true));
+            assert_eq!(sign_in_allowed(ac_only, Some(false), false, true), !ac_only);
+            assert!(!sign_in_allowed(ac_only, None, false, true));
+            assert!(!sign_in_allowed(ac_only, Some(true), true, true));
+            assert!(!sign_in_allowed(ac_only, Some(true), false, false));
+        }
+    }
+    #[test]
     fn control_requires_a_connected_client_after_verification() {
         for next in [None, Some(json!(["observe", 1])), Some(json!(["mode", "turbo"])), Some(json!(["start", 1]))] {
             let (tx, rx) = mpsc::sync_channel(2);
@@ -728,6 +884,26 @@ mod tests {
             assert_eq!(replies.try_recv().unwrap(), json!({"verified":true}));
         }
     }
+    #[test]
+    fn automatic_activation_needs_an_explicit_power_policy() {
+        for policy in
+            [json!(false), json!(true), json!(null), json!(1), json!("auto"), json!("last-ac"), json!("turbo")]
+        {
+            let (tx, rx) = mpsc::sync_channel(2);
+            let (out, _answers) = mpsc::sync_channel(1);
+            tx.send(Input::Request(json!(["prepare", 1]))).unwrap();
+            tx.send(Input::Request(json!(["sign-in", policy]))).unwrap();
+            let activated = negotiate(&rx, &out, false, || Ok(42));
+            let expected = match policy {
+                Value::Bool(true) => Some(Startup::AutoAc),
+                Value::Bool(false) => Some(Startup::AutoAlways),
+                Value::String(s) if s == "last-ac" => Some(Startup::LastAc),
+                _ => None,
+            };
+            assert_eq!(activated, expected.map(|mode| (42, Activation::SignIn(mode))));
+        }
+    }
+
     #[test]
     fn wrong_role_or_version_never_opens_wmi() {
         for (role, read_only) in [

@@ -1,4 +1,4 @@
-//! One local pipe per session. The UI owns the server and pins the runas child PID.
+//! One local pipe per session. The requesting process owns the server and pins the runas child PID.
 //! The elevated client disallows impersonation and verifies the server before accepting input.
 const fn size_u32<T>() -> u32 {
     size_of::<T>() as u32
@@ -40,7 +40,7 @@ const LIMIT: usize = 16384;
 fn name(pid: u32) -> String {
     format!(r"\\.\pipe\RimePilot-v1-{pid}")
 }
-fn token(process: HANDLE) -> io::Result<Owned<HANDLE>> {
+pub(crate) fn token(process: HANDLE) -> io::Result<Owned<HANDLE>> {
     let mut t = Owned::default();
     unsafe {
         OpenProcessToken(process, TOKEN_QUERY, &raw mut *t)?;
@@ -50,10 +50,15 @@ fn token(process: HANDLE) -> io::Result<Owned<HANDLE>> {
 pub fn elevated() -> io::Result<bool> {
     unsafe {
         let t = token(GetCurrentProcess())?;
+        token_elevated(*t)
+    }
+}
+pub(crate) fn token_elevated(t: HANDLE) -> io::Result<bool> {
+    unsafe {
         let mut info = TOKEN_ELEVATION::default();
         let mut len = 0;
         GetTokenInformation(
-            *t,
+            t,
             TokenElevation,
             Some((&raw mut info).cast()),
             size_u32::<TOKEN_ELEVATION>(),
@@ -63,7 +68,7 @@ pub fn elevated() -> io::Result<bool> {
     }
 }
 
-fn image_path(process: HANDLE) -> io::Result<Vec<u16>> {
+pub(crate) fn image_path(process: HANDLE) -> io::Result<Vec<u16>> {
     let mut path = vec![0; 32768];
     let mut len = 32768;
     unsafe {
@@ -94,7 +99,7 @@ fn same_user_and_image(pid: u32) -> io::Result<Owned<HANDLE>> {
 fn create(pid: u32) -> io::Result<File> {
     create_named(&name(pid))
 }
-fn create_named(path: &str) -> io::Result<File> {
+pub(crate) fn create_named(path: &str) -> io::Result<File> {
     unsafe {
         let handle = CreateNamedPipeW(
             &HSTRING::from(path),
@@ -130,10 +135,36 @@ fn accept(file: &File, child: HANDLE) -> io::Result<()> {
     }
     Err(io::Error::other("helper-unavailable"))
 }
-pub(super) fn launch(read_only: bool) -> io::Result<File> {
+fn portable_channel(pid: u32) -> String {
+    format!("{}-portable-control", name(pid))
+}
+
+pub(super) fn launch_portable() -> io::Result<File> {
+    if elevated()? || !super::service::portable() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    launch_role(create_named(&portable_channel(std::process::id()))?, "--portable-control")
+}
+
+pub fn connect_portable(pid: u32) -> io::Result<(File, Owned<HANDLE>)> {
+    if !elevated()? || !super::service::portable() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let peer = same_user_and_image(pid)?;
+    if token_elevated(*token(*peer)?)? {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let session = super::service::console(pid)?;
+    if super::service::console(std::process::id())? != session {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok((verified_pipe(pid, &portable_channel(pid), *peer)?, peer))
+}
+
+pub(super) fn launch_sensors() -> io::Result<File> {
     let pid = std::process::id();
     let server = create(pid)?;
-    launch_role(server, if read_only { "--sensors" } else { "--hardware" })
+    launch_role(server, "--sensors")
 }
 fn launch_role(server: File, role: &str) -> io::Result<File> {
     let pid = std::process::id();
@@ -164,6 +195,10 @@ pub fn connect(pid: u32) -> io::Result<(File, Owned<HANDLE>)> {
 }
 fn connect_named(pid: u32, path: &str) -> io::Result<(File, Owned<HANDLE>)> {
     let peer = same_user_and_image(pid)?;
+    let file = verified_pipe(pid, path, *peer)?;
+    Ok((file, peer))
+}
+pub(crate) fn verified_pipe(pid: u32, path: &str, peer: HANDLE) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -172,11 +207,11 @@ fn connect_named(pid: u32, path: &str) -> io::Result<(File, Owned<HANDLE>)> {
     let mut server = 0;
     unsafe {
         GetNamedPipeServerProcessId(HANDLE(file.as_raw_handle()), &raw mut server)?;
-        if server != pid || WaitForSingleObject(*peer, 0) != WAIT_TIMEOUT {
+        if server != pid || WaitForSingleObject(peer, 0) != WAIT_TIMEOUT {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
     }
-    Ok((file, peer))
+    Ok(file)
 }
 pub fn send(mut stream: impl Write, data: &Value) -> io::Result<()> {
     let bytes = serde_json::to_vec(data)?;

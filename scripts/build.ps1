@@ -32,6 +32,7 @@ try {
         cargo test --workspace --locked
         if ($LASTEXITCODE) { throw 'Slint tests failed' }
         & "$PSScriptRoot/test-bench.ps1"
+        & "$PSScriptRoot/test-service.ps1" -BuildFolder $BuildFolder
     }
     if ($Desktop) {
         cargo test --workspace --locked -- --ignored --test-threads=1

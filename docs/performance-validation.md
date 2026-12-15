@@ -1,6 +1,95 @@
 # Native performance validation
 
-These measurements follow the [roadmap](roadmap.md). The [Slint desktop](native.md) runs in read-only monitoring mode for all measurements below. No helper, controller, game launcher, power-plan change or automatic sleep is involved.
+These measurements follow the [roadmap](roadmap.md). The phase 9.2, 9.5 and 9.6 checks use approved hardware sessions. Earlier results below cover the [Slint desktop](native.md) in read-only monitoring mode.
+
+## Measuring an existing session
+
+Use the [session sampler](../scripts/measure-session.ps1) with a running tray instance. It reads process counters without launching a helper or changing the window, control session or power plan.
+
+```powershell
+./scripts/measure-session.ps1 -Seconds 60 | ConvertTo-Json -Depth 6
+```
+
+For a [Windows service](windows-service.md) session, add `-IncludeService`. The SCM process is outside the tray process tree. This flag checks the running service PID and protected host path and includes the Service row in the totals. Without the flag the sampler measures only the tray and its children. The 9.2 figures below used the UAC helper.
+
+With multiple instances, pass `-HostId` and the tray process ID. Use `-Raw` for the working set, commit and handle series. Each result includes a binary hash, group totals and private memory per component. A helper may be a sensor or frame reader. Confirm the access badge yourself and record it alongside your result.
+
+Compare open and hidden states in separate runs with the same power source, selected profile, game detection and overlay settings. Keep the state steady throughout each run. A process starting or exiting during sampling invalidates that run. Compare **Control active** against the same status on both builds. A tray-only monitoring result cannot establish savings for control.
+
+## Phase 9.6 · Smart startup and tray
+
+Installed 0.3.4 on the same PT515-51, dashboard SHA-256 `C81EAD8ECA744E56001E0074569AF25C00CC7EE307CA9D961717CFC6928479C3`. On AC, the user saved **Auto on AC** and explicitly activated Auto. The dashboard exited while the same service stayed active. This measures a manually started session before signing out.
+
+| State | Seconds | Samples | Private working set, mean | Tray share | Service share | CPU, total | Peak commit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tray | 30.69 | 31 | 3.80 MiB | 2.09 MiB | 1.71 MiB | 0.013% | 5.18 MiB |
+
+The first 9.6 build omitted both sensor data and profile actions in the field when the menu had no result at opening. Its synchronous wait was bounded to 100 ms. The revised menu opens immediately and updates on delivery. A Windows desktop test delays the response by 300 ms and checks the updated RPM text and enabled presets. The table above measures the original build.
+
+Two processes, two additional handles and 0.05 MiB additional commit over the interval. GPU engine counters were unavailable. Compared with phase 9.5, the observed private working set was 0.20 MiB higher. These short intervals cannot establish a trend or show behavior during gameplay.
+
+### Revised menu on the same laptop
+
+The revised MSI installed successfully. Dashboard SHA-256 `89466CE6BD7B475C2AE66CBEB96C34807AA2679B90C650ABD20476A8894A232A`. With Auto manually active on AC, the user confirmed temperatures, fan speeds and all three preset entries after parking the dashboard. The menu was closed for the measurement. No profile change was tested.
+
+| State | Seconds | Samples | Private working set, mean | Tray share | Service share | CPU, total | Peak commit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tray | 30.89 | 31 | 4.34 MiB | 2.59 MiB | 1.76 MiB | 0.000% | 5.80 MiB |
+
+The interval included only the host and service. Handle count fell by two, commit by 0.06 MiB and private working set by 0.03 MiB.
+
+### Auto on AC after a Windows restart
+
+On 2026-12-15 the PT515-51 restarted with the revised MSI installed. Explorer launched the registered host with `--hidden --auto-ac`. The service started in the same second. The user confirmed **Control active · Auto** in the tray without a UAC prompt. The [sign-in check](windows-service.md#validation-before-release) passed before and after sampling, with the same two processes throughout and no dashboard.
+
+| State | Seconds | Samples | Private working set, mean | Tray share | Service share | CPU, total | Peak commit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Automatic sign-in on AC | 30.48 | 31 | 2.51 MiB | 1.38 MiB | 1.12 MiB | 0.000% | 5.09 MiB |
+
+Sampling began about five minutes after startup. Peak private working set was 2.56 MiB. Handle count was unchanged, commit rose by 0.12 MiB and private working set by 0.05 MiB. Both revised-build runs report independently rounded means and CPU time normalized across 12 logical processors. Zero at the sampler's precision does not rule out brief activity. GPU counters were unavailable. The two runs had different dashboard histories. These short observations cannot establish a memory saving attributable to startup policy or long-term stability.
+
+## Phase 9.5 · Installed service on Triton 500
+
+Predator PT515-51 on AC, Auto, Smooth, maximized Pearl dashboard with five-minute history, 12 logical processors. Full MSI version 0.3.4, dashboard SHA-256 `D488A2605C492FC331B2171EF0BD43864250F13FEE2F107F05F08B3F1B148A49`. Initial activation used the installed service without a second Windows prompt. The service PID remained unchanged when the dashboard exited and reconnected.
+
+| State | Seconds | Samples | Private working set, mean | Service share | CPU, total | Peak commit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Open | 30.91 | 29 | 76.24 MiB | 1.80 MiB | 3.774% | 157.34 MiB |
+| Tray | 30.79 | 31 | 3.60 MiB | 1.76 MiB | 0.004% | 5.67 MiB |
+| Restored | 30.81 | 31 | 74.47 MiB | 1.75 MiB | 2.641% | 157.58 MiB |
+
+The open sample overlapped a local build. Compare the tray to the restored run for a less busy desktop. Tray included the host (1.84 MiB) and service only. Its handle and commit deltas were zero. GPU counters were unavailable in the tray. These short intervals cover one session without game tracking. They cannot establish game performance, long-term stability or battery life.
+
+## Phase 9.4 · Service-only candidate
+
+PT515-51 on AC, dashboard SHA-256 `10895D77C308FEBB64090681FAC88792B3289CAE1786ACF8933E8FC732A65268`. The service was not installed. These numbers characterize monitoring and the isolated renderer.
+
+- A fresh hidden `--benchmark --inspect --smooth` tray used one process. Over 20.15 seconds and 19 samples the mean and peak private working set were 1.97 MiB. Peak commit was 2.70 MiB. CPU rounded to 0.000% and handles stayed constant. GPU counters were unavailable.
+- The Smooth replay with the OpenGL wave recorded 1,879 intervals at 143.88 renders/s before presentation. Median interval was 6.947 ms, P95 was 8.206 ms and P99 was 10.133 ms. Render time P95 was 3.012 ms. This measures the dashboard, not in-game FPS.
+- Run the [post-install checklist](windows-service.md#validation-before-release) before evaluating automatic sign-in or making active-service performance claims. Use `-IncludeService` for the process group.
+
+## Phase 9.3 · Isolated checks
+
+PT515-51 on AC, the same desktop as below. The 9.3 dashboard SHA-256 was `2C549A3CA45EDE953F0309FC37BD47EFDAC84A788D4A3BF07B6B53B73E4FC11E`. A separate 9.2 session remained parked. The first idle sample included unrelated processes and was discarded. The sampler now compares process start timestamps to exclude older processes after PID reuse.
+
+A fresh hidden benchmark instance in monitoring mode used 1.97 MiB mean and peak private working set over 20.89 seconds with 21 samples and one process. CPU rounded to 0.000%, handles stayed constant and GPU counters were unavailable. **The service was not installed or running.** Active-service cost and installation still require testing.
+
+Two Smooth replays with the GPU ribbon averaged 143.36 and 143.70 renders/s before presentation. P95 intervals were 8.506 and 8.472 ms, with P95 render times of 3.201 and 3.217 ms. A subsequent 9.2 replay on the same desktop averaged 143.51 renders/s, 8.376 ms P95 interval and 3.049 ms P95 render time. The short runs show similar throughput with slightly longer tail times in 9.3. They do not measure game FPS.
+
+## Phase 9.2 · Active control field check
+
+One user-approved session on an Acer PT515-51, BIOS V1.13, AC, 12 logical processors. The dashboard returned in Auto with the green **Control active** badge and fresh CPU, GPU and three fan readings. The same host and helper processes survived a full dashboard exit and replacement. No profile switch, hardware fault, game or sleep transition was requested. The development executable still reports 0.3.3. SHA-256 `CBED3BAF716426D0A0902397C92A9AD84FBB318EB8847E8EE2EFF0F9CE154401`.
+
+| State in order | Seconds | Processes | CPU | Mean private MiB | Peak private MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before parking, visibility unverified | 20.44 | 3 | 0.000% | 72.23 | 72.35 |
+| Tray with control | 30.46 | 2 | 0.000% | 5.61 | 5.62 |
+| Reopened dashboard | 12.20 | 3 | 2.509% | 75.04 | 75.39 |
+| Visible repeat, maximized Smooth | 20.50 | 3 | 2.611% | 75.07 | 75.17 |
+
+Use the visible repeat for comparison. The first interval recorded no CPU or GPU activity and window visibility was not checked. Mean private working set in the tray was 3.05 MiB for the host and 2.56 MiB for the helper, about 92.5% lower in total than the visible repeat. A zero is subject to counter resolution. No GPU engine counter was available while parked. These short intervals cannot establish long-term memory behavior or predict gameplay cost. The working set includes private resident pages only.
+
+The separate read-only Smooth replay produced 1,879 intervals at 144.05 renders/s with a P95 interval of 8.18 ms and P95 render time of 2.699 ms. Six Lite monitoring cycles had a median window detection time of 463 ms, P95 of 538 ms and 184 host handles at each parked checkpoint. These are separate workloads.
 
 ## Local results
 

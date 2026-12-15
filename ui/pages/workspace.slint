@@ -7,13 +7,13 @@ import { FanPlot, Lighting } from "../components/editors.slint";
 import { Motion, Spotlight, Ink, Label, Panel, Action, Symbol } from "../components/components.slint";
 import { ScrollView } from "std-widgets.slint";
 
-import { DeviceSummary, CompatibilityHeader, SupportList, SupportNote } from "compatibility.slint";
+import { DeviceSummary, CompatibilityHeader, HardwareChecks, SupportList, SupportNote } from "compatibility.slint";
 export struct Entry {
     title: string, detail: string, value: string, options: [string], selected: int,
     curve: string, editable: bool, field: string, tinted: bool, enabled: bool,
 }
 export struct WorkspaceData {
-    observing: bool, can-read: bool, profile: string, fallback: bool, lighting: Lighting, entries: [Entry], heading: string, note: string, provider: string, bios: string,
+    via-service: bool, observing: bool, can-read: bool, profile: string, fallback: bool, lighting: Lighting, entries: [Entry], heading: string, note: string, provider: string, bios: string,
     probe: string, live: bool, pending: bool, checking: bool, can-enable: bool, retry: bool, busy: bool,
 }
 
@@ -156,6 +156,8 @@ export component Workspace inherits Rectangle {
     in property <bool> health-busy;
     callback review();
     callback guide();
+    callback manage-service();
+    in property <bool> scanning;
     in property <bool> triton-map;
     callback open-map();
     callback read-device();
@@ -233,7 +235,7 @@ export component Workspace inherits Rectangle {
             if root.data.live || root.data.observing || root.data.can-enable || root.data.retry: Action {
                 width: parent.width; height: 36px; y: parent.height - 36px;
                 available: !root.data.busy;
-                label: root.data.observing ? (root.fa ? "پایان دسترسی حسگر" : "End sensor access") : root.data.live ? (root.fa ? "پایان کنترل" : "End control") : root.data.can-enable ? (root.fa ? "فعال‌سازی کنترل" : "Enable control") : (root.fa ? "بررسی دوباره" : "Scan again");
+                label: root.data.observing ? (root.fa ? "پایان دسترسی حسگر" : "End sensor access") : root.data.live ? (root.fa ? "پایان کنترل" : "End control") : root.data.can-enable ? (root.fa ? "فعال‌سازی کنترل کامل" : "Enable full control") : (root.fa ? "بررسی دوباره" : "Scan again");
                 glyph: @image-url("../../assets/icons/Shield.svg"); with-icon: true; filled: root.data.can-enable; primary: true;
                 hit => { if root.data.observing {root.read-device();} else if root.data.live {root.release-device();} else if (root.data.can-enable) { root.connect-device(); } else { root.retry(); } }
             }
@@ -271,6 +273,15 @@ export component Workspace inherits Rectangle {
             with-icon: true; glyph: @image-url("../../assets/icons/Fan.svg"); primary: true; hit => {root.open-map();}
         }
         if root.page==5: Action {
+            height: 34px; width: parent.width >= 555px ? 142px : 38px; y: 17px;
+            x: root.fa ? 186px : parent.width - 186px - self.width;
+            description: root.fa ? "مدیریت دسترسی" : "Control access";
+            label: self.width > 40px ? self.description : "";
+            with-icon: true; glyph: @image-url("../../assets/icons/Shield.svg"); primary: true;
+            available: !root.scanning && !root.data.pending;
+            hit => {root.manage-service();}
+        }
+        if root.page==5: Action {
             height: 34px; width: 156px; y: 17px; x: root.fa ? 22px : parent.width - 178px;
             label: root.fa ? "راهنمای شروع" : "Quick start";
             with-icon: true; glyph: @image-url("../../assets/icons/Info.svg"); primary: true; hit => {root.guide();}
@@ -306,20 +317,17 @@ export component Workspace inherits Rectangle {
             content-width: self.visible-width;
             VerticalLayout {
                 padding-left: 5px; padding-right: root.fa ? 21px : 12px;
-                if root.page == 4 && root.support-tab != 2: SupportList {
+                if root.page == 4 && root.support-tab == 1: HardwareChecks {fa:root.fa; support:root.support;}
+                if root.page == 4 && root.support-tab == 0: SupportList {
                     fa:root.fa;
-                    items:root.support-tab==0 ? root.support.overview : root.support.hardware;
+                    items:root.support.overview;
                 }
                 if root.page == 4 && (root.support-tab == 0 || (root.support-tab == 2 && !root.support.acer)): SupportNote {
                     fa:root.fa;
                     message:root.support-tab == 2 ?
                         (root.fa ? "کنترل‌های اختصاصی این مدل هنوز تأیید نشده‌اند. برای درخواست پشتیبانی، گزارش را بررسی و کپی کنید." :
                         "Vendor controls are unverified. Review and copy the report to request support for this model.") :
-                        root.support.identity == "exact" ?
-                        (root.fa ? "تب سخت‌افزار، قابلیت‌های شناسایی‌شده را نشان می‌دهد. شناسایی مدل به‌تنهایی کنترل را فعال نمی‌کند." :
-                        "Open Hardware for individual checks. Each control needs separate verification.") :
-                        (root.fa ? "مدل دقیق در فهرست نیست. برای درخواست پشتیبانی، کد مدل را جداگانه همراه گزارش بفرستید." :
-                        "This model is outside the catalog. Include the model code separately when sharing your report.");
+                        root.support.guidance;
                 }
                 if root.page == 2 && Play.open: PlayPanel { fa: root.fa; }
                 if root.page == 2 && !Play.open: GamePanel {

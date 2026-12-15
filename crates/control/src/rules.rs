@@ -1,7 +1,7 @@
 //! Local, opt-in rules. The hardware process never receives executable names.
 use std::{fs, path::Path, sync::mpsc, time::Duration};
 
-pub(super) type Rules = Vec<(String, String)>;
+pub type Rules = Vec<(String, String)>;
 
 fn valid(name: &str, mode: &str) -> bool {
     name.len() <= 120
@@ -13,7 +13,7 @@ fn valid(name: &str, mode: &str) -> bool {
         && matches!(mode, "balanced" | "eco")
 }
 
-pub(super) fn decode(raw: &str) -> Option<Rules> {
+pub fn decode(raw: &str) -> Option<Rules> {
     if raw.len() > 16384 {
         return None;
     }
@@ -30,14 +30,22 @@ pub(super) fn decode(raw: &str) -> Option<Rules> {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Config {
+pub struct Config {
     pub games: Rules,
     pub battery: bool,
     pub threshold: u8,
 }
 
 impl Config {
-    fn parse(raw: &str) -> Option<Self> {
+    pub fn target(&self, index: i32) -> Option<rimepilot_hardware::profiles::Target> {
+        use rimepilot_hardware::profiles::Target;
+        self.games
+            .get(index as usize)
+            .and_then(|(_, name)| Target::parse(name))
+            .or(self.battery.then_some(Target::Standby))
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
         if raw.len() > 16384 {
             return None;
         }
@@ -56,7 +64,7 @@ impl Config {
     }
 }
 
-pub(super) fn load(path: &Path) -> Option<Config> {
+pub fn load(path: &Path) -> Option<Config> {
     if !path.try_exists().ok()? {
         return Some(Config::default());
     }
@@ -66,7 +74,7 @@ pub(super) fn load(path: &Path) -> Option<Config> {
     Config::parse(&fs::read_to_string(path).ok()?)
 }
 
-pub(super) fn save(path: &Path, config: &Config) -> Option<()> {
+pub fn encode(config: &Config) -> Option<String> {
     let raw = if !config.battery && config.threshold == 0 {
         serde_json::to_string(&config.games).ok()?
     } else {
@@ -74,6 +82,11 @@ pub(super) fn save(path: &Path, config: &Config) -> Option<()> {
             .to_string()
     };
     Config::parse(&raw)?;
+    Some(raw)
+}
+
+pub fn save(path: &Path, config: &Config) -> Option<()> {
+    let raw = encode(config)?;
     fs::create_dir_all(path.parent()?).ok()?;
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&tmp, raw).ok()?;
@@ -99,7 +112,8 @@ impl Match {
 // another process snapshot on focus change, access failure or an uncertain match.
 fn detect(names: &[String], current: Option<usize>) -> windows::core::Result<Option<usize>> {
     if let Some(name) = current.and_then(|i| names.get(i)) {
-        if crate::play::in_foreground(name) {
+        let (_, pid) = crate::foreground::focus();
+        if pid > 4 && crate::foreground::matches(pid, name) {
             return Ok(current);
         }
     }
@@ -107,13 +121,14 @@ fn detect(names: &[String], current: Option<usize>) -> windows::core::Result<Opt
 }
 
 // Dropping the sender stops the worker immediately between snapshots.
-pub(super) fn watch(rules: &Rules, post: impl Fn(i32) -> bool + Send + 'static) -> Option<mpsc::Sender<()>> {
+pub fn watch(rules: &Rules, initial: i32, post: impl Fn(i32) -> bool + Send + 'static) -> Option<mpsc::Sender<()>> {
     let names: Vec<_> = rules.iter().map(|(n, _)| n.clone()).collect();
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("game-watch".into())
         .spawn(move || {
-            let mut tracker = Match::default();
+            let mut tracker = Match { current: usize::try_from(initial).ok().filter(|&i| i < names.len()), last: None };
+            let mut previous = None;
             loop {
                 let code = match detect(&names, tracker.current) {
                     Ok(found) => tracker.observe(found).map_or(-1, |i| i as i32),
@@ -122,11 +137,12 @@ pub(super) fn watch(rules: &Rules, post: impl Fn(i32) -> bool + Send + 'static) 
                         -2
                     }
                 };
-                if !post(code)
+                if (previous != Some(code) && !post(code))
                     || !matches!(rx.recv_timeout(Duration::from_secs(3)), Err(mpsc::RecvTimeoutError::Timeout))
                 {
                     break;
                 }
+                previous = Some(code);
             }
         })
         .ok()?;
@@ -198,7 +214,7 @@ fn worker_detects_the_test_program_after_two_snapshots() {
     let path = std::env::current_exe().unwrap();
     let exe = path.file_name().unwrap().to_str().unwrap();
     let (tx, rx) = mpsc::channel();
-    let watch = watch(&vec![(exe.into(), "balanced".into())], move |id| tx.send(id).is_ok()).unwrap();
+    let watch = watch(&vec![(exe.into(), "balanced".into())], -1, move |id| tx.send(id).is_ok()).unwrap();
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), -1);
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 0);
     drop(watch);

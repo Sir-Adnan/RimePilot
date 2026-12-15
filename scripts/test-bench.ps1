@@ -1,6 +1,18 @@
 # Pure counter fixtures. Requires no graphics context or dashboard.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/bench.ps1"
+$group = @(
+    @{IDProcess=1; CreatingProcessID=7; ElapsedTime=300}
+    @{IDProcess=2; CreatingProcessID=1; ElapsedTime=100}
+    @{IDProcess=3; CreatingProcessID=2; ElapsedTime=120}
+    @{IDProcess=4; CreatingProcessID=1; ElapsedTime=301}
+    @{IDProcess=5; CreatingProcessID=9; ElapsedTime=305}
+)
+$members = Get-RimeMembers $group 1 5
+if ($members.Count -ne 3 -or $members[1] -ne 300 -or $members[4] -ne 301 -or $members[5] -ne 305) {
+    throw 'Reused parent PID or independent service accounting failed.'
+}
+if ((Get-RimeMembers $group 1).Count -ne 2) {throw 'Unexpected service in a tray-only group.'}
 $samples = foreach ($i in 0..2) {
     [pscustomobject]@{
         Time=9+$i; Power='AC'; Commit=10-$i; Private=4+$i; Handles=33+$i

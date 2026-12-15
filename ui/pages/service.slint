@@ -1,0 +1,151 @@
+import { StartupChoice } from "../components/selector.slint";
+import { Motion, Ink, Label, Panel, Action, Symbol } from "../components/components.slint";
+
+component AccessPath inherits Rectangle {
+    in property <bool> fa;
+    in property <image> glyph;
+    in property <string> title;
+    in property <string> detail;
+    in property <color> tone;
+    in property <string> tag;
+    height: 110px;
+    background: @linear-gradient(112deg, tone.with-alpha(0.085), tone.with-alpha(0.018));
+    border-color: tone.with-alpha(0.23); border-width: 1px; border-radius: 14px;
+    animate border-color {duration:Motion.fast;}
+    Rectangle {
+        width: 36px; height: self.width; border-radius: 12px; y: 14px;
+        x: root.fa ? parent.width - 52px : 16px;
+        background: root.tone.with-alpha(0.12);
+        Symbol {source: root.glyph; tone: root.tone; width: 20px;}
+    }
+    Rectangle {
+        width: 116px; height: 25px; border-radius: 13px;
+        x: root.fa ? 16px : parent.width - 132px; y: 18px;
+        background: root.tone.with-alpha(0.10);
+        Label {text: root.tag; color: root.tone; font-weight: 600; font-size: 12px;}
+    }
+    Label {
+        height: 32px; width: parent.width - 208px; y: 15px; x: root.fa ? 144px : 64px;
+        color: Ink.white; font-weight: 600; font-size: 16px;
+        text: root.title; horizontal-alignment: root.fa ? right : left;
+    }
+    Label {
+        height: 48px; y: 52px; width: parent.width - 80px; x: root.fa ? 16px : 64px;
+        text: root.detail; wrap: word-wrap; horizontal-alignment: root.fa ? right : left;
+        vertical-alignment: top; color: Ink.soft;
+    }
+}
+
+export component ServiceSheet inherits FocusScope {
+    in property <bool> fa;
+    in property <int> login;
+    in property <bool> failed;
+    private property <int> choice;
+    private property <bool> changed: choice != login && login >= 0;
+    private property <bool> control: ready || via-service;
+    private property <bool> start: (ready || status == "portable") && can-enable && !scanning;
+    callback save(int);
+    in property <bool> via-service;
+    in property <bool> scanning;
+    in property <bool> can-enable;
+    in property <string> status;
+    callback close();
+    callback refresh();
+    callback enable();
+    private property <bool> showing;
+    private property <bool> ready: status == "ready";
+    private property <bool> locked: status == "unsupported" || status == "inspect";
+    init => {self.focus(); choice = max(0, login); showing = true;}
+    key-pressed(event) => {
+        if event.text == Key.Escape {root.close(); return accept;}
+        return reject;
+    }
+    Rectangle {background: #050d20a6; opacity: root.showing ? 1 : 0; animate opacity {duration:Motion.fast;} }
+    TouchArea {clicked => {root.close();}}
+    Panel {
+        width: 608px; height: 470px;
+        y: (parent.height - self.height)/2 + (root.showing ? 0px : 10px);
+        animate y {duration:Motion.glide; easing:ease-out;}
+        background: @linear-gradient(145deg, Ink.panel.mix(Ink.gold,0.92), Ink.panel 41%);
+        TouchArea {}
+        Rectangle {
+            width: parent.width - 52px;
+            Label {
+                y: 21px; height: 18px; width: parent.width; color: Ink.gold;
+                font-size: 12px; font-weight: 600; horizontal-alignment: root.fa ? right : left;
+                text: root.fa ? "سیستم   /   راه‌اندازی" : "SYSTEM    /    STARTUP";
+            }
+            Label {
+                y: 42px; height: 36px; width: parent.width; font-size: 24px; color: Ink.white;
+                font-weight: 600; horizontal-alignment: root.fa ? right : left;
+                text: root.fa ? "مدیریت دسترسی" : "Control access";
+            }
+            AccessPath {
+                y: 94px; fa: root.fa; glyph: @image-url("../../assets/icons/Pulse.svg");
+                tone: root.via-service || root.ready ? Ink.sage : root.status == "blocked" ? Ink.rose : Ink.gold;
+                title: root.status == "portable" ? (root.fa ? "کنترل نسخهٔ قابل‌حمل" : "Portable control") : root.fa ? "سرویس ویندوز" : "Windows service";
+                tag: root.scanning ? (root.fa ? "در حال بررسی" : "Checking")
+                    : root.via-service ? (root.fa ? "متصل" : "Connected")
+                    : root.ready ? (root.fa ? "آماده" : "Ready")
+                    : root.status == "portable" ? "UAC" : root.status == "absent" ? (root.fa ? "نصب نشده" : "Not installed")
+                    : root.status == "busy" ? (root.fa ? "مشغول" : "Busy")
+                    : root.status == "other" ? (root.fa ? "نسخهٔ دیگر" : "Other copy")
+                    : (root.fa ? "در دسترس نیست" : "Unavailable");
+                detail: root.via-service ? (root.fa ? "با پایان کنترل، سرویس هم متوقف می‌شود. در کنار ساعت کنترل ادامه دارد." : "Control continues in the tray. End control to stop the service and release its memory.")
+                    : root.scanning ? (root.fa ? "در حال بررسی وضعیت سرویس…" : "Checking the local service and installation…")
+                    : root.ready ? (root.fa ? "با تأیید شما شروع می‌شود و هنگام پایان کنترل بسته می‌شود. نیازی به تأیید دوبارهٔ ویندوز نیست." : "Starts on confirmation and stops with control. No Windows prompt for this account.")
+                    : root.status == "portable" ? (root.fa ? "هر بار شروع کنترل نیاز به تأیید دارد. برای کنترل خودکار هنگام ورود، نسخهٔ کامل را نصب کنید." : "Windows asks once per control session. Install Full setup for automatic control at sign-in.")
+                    : root.locked ? (root.fa ? "در این حالت یا مدل فقط پایش در دسترس است." : "Only monitoring is available in this session.")
+                    : root.status == "other" ? (root.fa ? "برنامه را از پوشهٔ رایم‌پایلوت در Program Files باز کنید." : "Exit this copy and open RimePilot from Program Files.")
+                    : root.status == "absent" ? (root.fa ? "نسخهٔ کامل را با نصب‌کنندهٔ ویندوز نصب کنید و برنامه را از منوی شروع باز کنید." : "Run the MSI with Full setup, then open RimePilot from Start.")
+                    : root.status == "busy" ? (root.fa ? "پس از پایان نشست قبلی دوباره بررسی کنید." : "Wait for the other session to end, then refresh.")
+                    : (root.fa ? "حساب ویندوز و مسیر نصب سرویس را بررسی کنید." : "Check the Windows account and service installation.");
+            }
+            Label {
+                y: 223px; height: 24px; width: parent.width; horizontal-alignment: root.fa ? right : left;
+                font-size: 16px; font-weight: 600; color: Ink.white;
+                text: root.fa ? "هنگام ورود به ویندوز" : "At Windows sign-in";
+            }
+            start-mode := StartupChoice {
+                y: 259px; fa: root.fa; selection: root.login >= 0 ? root.choice : -1;
+                limit: root.scanning || root.login < 0 ? -1 : root.control ? 4 : 1;
+                select(i) => {root.choice = i;}
+            }
+            Label {
+                y: 314px; height: 64px; width: parent.width; wrap: word-wrap;
+                horizontal-alignment: root.fa ? right : left;
+                color: root.failed ? Ink.rose : Ink.soft;
+                text: root.failed ? (root.fa ? "ذخیره نشد. دسترسی حساب را بررسی کنید." : "Couldn't save this choice. Check your Windows account.")
+                    : root.login < 0 ? (root.fa ? "برای تنظیم راه‌اندازی، نسخهٔ نصب‌شده را عادی باز کنید و نصب‌های دیگر را بررسی کنید." : "Open RimePilot normally to edit startup. Check for another installation if this stays unavailable.")
+                    : root.choice == 0 ? (root.fa ? "برنامه فقط وقتی خودتان آن را باز کنید اجرا می‌شود. نصب سرویس به‌تنهایی کنترل را شروع نمی‌کند." : "Open RimePilot when you need it. Installing the service alone never starts a control session.")
+                    : root.choice == 1 ? (root.fa ? "برنامه کنار ساعت آماده می‌ماند. کنترل سخت‌افزار را خودتان شروع می‌کنید." : "Keep RimePilot in the tray. Start control yourself whenever you need it.")
+                    : !root.control ? (root.fa ? "کنترل خودکار به سرویس آماده نیاز دارد. می‌توانید آن را خاموش کنید." : "Automatic control needs an available service. You can turn it off here.")
+                    : root.choice == 4 ? start-mode.last-hint
+                    : root.choice == 2 ? (root.fa ? "هنگام ورود با شارژر، کنترل با فن خودکار و گرافیک عادی شروع می‌شود. با باتری فقط کنار ساعت اجرا می‌شود." : "Start control with Auto fans and normal GPU clocks if plugged in at sign-in. On battery, start in the tray only.")
+                    : (root.fa ? "در هر ورود، حتی با باتری، کنترل با فن خودکار و گرافیک عادی شروع می‌شود. هنگام تداخل فقط پایش فعال است." : "Start control with Auto fans and normal GPU clocks on AC or battery. Conflicting tools keep control off.");
+            }
+            Rectangle {y: 384px; height: 1px; background: Ink.edge;}
+            Action {
+                width: 110px; height: 38px; y: 408px; x: root.fa ? parent.width - self.width : 0px;
+                label: root.fa ? "بررسی مجدد" : "Refresh"; available: !root.scanning;
+                with-icon: true; glyph: @image-url("../../assets/icons/Refresh.svg"); hit => {root.refresh();}
+            }
+            Action {
+                width: 152px; height: 38px; y: 408px; x: root.fa ? 0px : parent.width - self.width;
+                filled: true; available: !root.changed || (!root.scanning && (root.choice < 2 || root.control));
+                label: root.changed ? (root.fa ? "ذخیره برای ورود بعد" : "Save for sign-in")
+                    : root.start ? (root.fa ? "فعال‌سازی کنترل کامل" : "Enable full control") : (root.fa ? "بستن" : "Done");
+                hit => {
+                    if root.changed {root.save(root.choice);}
+                    else if root.start {root.close(); root.enable();}
+                    else {root.close();}
+                }
+            }
+            if root.changed || root.start: Action {
+                width: 96px; height: 38px; y: 408px; x: root.fa ? 162px : parent.width - 258px;
+                label: root.changed ? (root.fa ? "انصراف" : "Cancel") : (root.fa ? "بستن" : "Close");
+                hit => {root.close();}
+            }
+        }
+    }
+}

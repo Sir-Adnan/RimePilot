@@ -3331,11 +3331,12 @@ dependencies = [
 
 [[package]]
 name = "rimepilot"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "glow",
  "raw-window-handle",
  "resvg",
+ "rimepilot-control",
  "rimepilot-gaming",
  "rimepilot-hardware",
  "rimepilot-monitoring",
@@ -3349,19 +3350,28 @@ dependencies = [
 
 [[package]]
 name = "rimepilot-broker"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde_json",
  "windows",
 ]
 
 [[package]]
+name = "rimepilot-control"
+version = "0.3.4"
+dependencies = [
+ "rimepilot-hardware",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "rimepilot-core"
-version = "0.3.3"
+version = "0.3.4"
 
 [[package]]
 name = "rimepilot-gaming"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "rimepilot-broker",
  "serde_json",
@@ -3370,7 +3380,7 @@ dependencies = [
 
 [[package]]
 name = "rimepilot-hardware"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "rimepilot-broker",
  "rimepilot-core",
@@ -3380,8 +3390,17 @@ dependencies = [
 
 [[package]]
 name = "rimepilot-monitoring"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
+ "windows",
+]
+
+[[package]]
+name = "rimepilot-service"
+version = "0.3.4"
+dependencies = [
+ "rimepilot-broker",
+ "rimepilot-hardware",
  "windows",
 ]
 

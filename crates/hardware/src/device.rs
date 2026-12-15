@@ -58,6 +58,13 @@ fn bios(name: PCWSTR) -> String {
 }
 
 impl Device {
+    /// One policy for the resident host, renderer and writable process.
+    /// A battery-only allowlist or a matching family never grants fan control.
+    #[must_use]
+    pub fn triton_controller(&self) -> bool {
+        self.provider == Provider::Triton515 && self.profile_id() == Some(TRITON)
+    }
+
     /// Two additional Nitro models may query the charge policy only.
     #[must_use]
     pub fn charge_readable(&self) -> bool {
@@ -145,6 +152,7 @@ mod tests {
             assert_eq!(d.profile_id(), Some(profile.id));
             assert_eq!(d.match_level(), "exact");
             assert_eq!(d.provider, profile.provider);
+            assert_eq!(d.triton_controller(), profile.id == TRITON);
             assert_eq!(d.charge_candidate(), matches!(profile.id, "acer-an515-58" | "acer-anv15-51" | "acer-phn16-71"));
             assert_eq!(
                 d.charge_readable(),
@@ -156,6 +164,7 @@ mod tests {
             assert_eq!(sibling.match_level(), "family");
             assert_ne!(sibling.provider, Provider::Triton515);
             assert!(!sibling.charge_readable());
+            assert!(!sibling.triton_controller());
             counts[match d.provider {
                 Provider::Triton515 => 0,
                 Provider::AcerProbe => 1,
@@ -163,7 +172,7 @@ mod tests {
                 Provider::Windows => 3,
             }] += 1;
         }
-        assert_eq!(counts, [1, 14, 10, 0]);
+        assert_eq!(counts, [1, 24, 14, 0]);
     }
     #[test]
     fn charge_candidates_do_not_gain_gaming_control() {

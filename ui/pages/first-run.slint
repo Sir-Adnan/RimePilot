@@ -1,0 +1,155 @@
+import { Ink, Motion, Label, Action, Panel, Symbol } from "../components/components.slint";
+import { Wordmark } from "../components/brand.slint";
+
+import { Selector, StartupChoice } from "../components/selector.slint";
+
+component SetupHeading inherits Rectangle {
+    in property <bool> fa;
+    in property <string> title;
+    in property <string> number;
+    height: 32px;
+    Rectangle {
+        width: 30px; height: 22px; x: root.fa ? parent.width - self.width : 0px;
+        border-radius: 7px; background: Ink.gold.with-alpha(0.12);
+        Label {text: root.number; font-family: "Chakra Petch"; font-weight: 600; color: Ink.gold;}
+    }
+    Label {
+        width: parent.width - 42px; x: root.fa ? 0px : 42px;
+        text: root.title; horizontal-alignment: root.fa ? right : left;
+        font-size: 16px; font-weight: 600; color: Ink.white;
+    }
+}
+
+export component FirstRun inherits FocusScope {
+    in property <bool> fa;
+    in property <int> login;
+    in property <string> device;
+    in property <string> status;
+    in property <bool> scanning;
+    in property <string> competing;
+    in property <bool> failed;
+    in property <bool> can-enable;
+    callback finish(int, int);
+    callback language();
+    private property <bool> portable: status == "portable";
+    private property <bool> ready: status == "ready";
+    private property <bool> allowed: (ready || portable) && can-enable && competing == "" && !scanning;
+    private property <int> selected: -1;
+    private property <int> profile: allowed ? (selected < 0 ? 1 : selected) : 0;
+    private property <int> startup: login;
+    private property <bool> entered;
+    init => {self.focus(); entered=true;}
+    key-pressed(e) => {
+        if e.text == Key.Escape {root.finish(-1, root.login); return accept;}
+        return reject;
+    }
+    Rectangle {background: #090b18aa;}
+    TouchArea {}
+    Panel {
+        width: 646px; height: 512px; border-radius: 22px;
+        y: (parent.height - self.height)/2 + (root.entered ? 0px : 12px);
+        animate y {duration:Motion.glide; easing:ease-out;}
+        background: @linear-gradient(root.fa ? 235deg : 125deg, Ink.panel.mix(Ink.gold,0.94), Ink.panel 42%);
+        drop-shadow-blur: 34px; drop-shadow-offset-y: 10px; drop-shadow-color: #00000033;
+        TouchArea {}
+        Rectangle {
+            width: parent.width - 56px;
+            Wordmark {width: 166px; y: 12px; x: root.fa ? parent.width - self.width : 0;}
+            Action {
+                y: 19px; width: 84px; height: 34px; x: root.fa ? 0px : parent.width - self.width;
+                primary: true; label: root.fa ? "English" : "فارسی"; hit => {root.language();}
+            }
+            Rectangle {
+                y: 70px; height: 71px; border-radius: 15px;
+                background: @linear-gradient(root.fa ? 257deg : 103deg, #181723, #2b202e 65%, #53303a);
+                Rectangle {
+                    width: 42px; height: self.width; x: root.fa ? parent.width - 54px : 12px;
+                    border-radius: 12px; background: #ffbf881c;
+                    Symbol {width: 24px; tone: #ffbd83; source: @image-url("../../assets/icons/Laptop.svg");}
+                    Rectangle {
+                        width: 11px; height: self.width; border-radius: 6px; border-width: 2px; border-color: #211b28;
+                        x: root.fa ? -2px : 33px; y: 33px;
+                        background: root.allowed ? #77e4b8 : #ffbc78;
+                        animate background {duration: Motion.glide;}
+                    }
+                }
+                Rectangle {
+                    x: root.fa ? 12px : parent.width - 114px; width: 102px; height: 26px; y: 10px;
+                    border-radius: 8px; background: #ffffff13;
+                    Label {
+                        text: root.portable ? (root.fa ? "قابل‌حمل" : "PORTABLE") :
+                            root.allowed ? (root.fa ? "کنترل کامل" : "FULL CONTROL") : (root.fa ? "پایش" : "MONITOR");
+                        font-size: 11px; font-weight: 600; letter-spacing: root.fa ? 0px : 0.7px; color: #ffd7b4;
+                    }
+                }
+                Label {
+                    y: 9px; height: 26px; width: parent.width - 188px; x: root.fa ? 126px : 62px;
+                    text: root.device; horizontal-alignment: root.fa ? right : left;
+                    font-weight: 600; font-size: 19px; color: #fff8f4;
+                }
+                Label {
+                    y: 34px; height: 28px; width: parent.width - 80px; x: root.fa ? 16px : 62px;
+                    horizontal-alignment: root.fa ? right : left; color: root.allowed ? #94e8cd : #e7ced1;
+                    text: root.scanning ? (root.fa ? "در حال بررسی…" : "Checking access…")
+                        : root.competing != "" ? (root.fa ? "بررسی تداخل در تنظیمات" : "Review conflicting tools in Settings")
+                        : root.portable ? (root.fa ? "نسخهٔ قابل‌حمل  ·  تأیید ویندوز در هر نشست" : "Portable  ·  Windows approval per session")
+                        : root.ready ? (root.fa ? "سرویس ویندوز آماده است" : "Windows service ready")
+                        : root.status == "absent" ? (root.fa ? "برای کنترل، سرویس ویندوز را از نصب‌کننده اضافه کنید." : "Add the Windows service through Setup to enable control.")
+                        : root.status == "busy" ? (root.fa ? "یک نشست کنترل دیگر در حال اجراست" : "Another control session is running")
+                        : root.status == "unsupported" ? (root.fa ? "کنترل این مدل هنوز تأیید نشده است" : "Hardware control is unverified for this model")
+                        : (root.fa ? "وضعیت سرویس را در تنظیمات بررسی کنید" : "Check service access in Settings");
+                }
+            }
+            SetupHeading {
+                y: 151px; fa: root.fa; number: "01";
+                title: root.fa ? "پروفایل این نشست" : "Session profile";
+            }
+            Selector {
+                y: 190px; fa: root.fa;
+                icons: [@image-url("../../assets/icons/Pulse.svg"), @image-url("../../assets/icons/Auto.svg"), @image-url("../../assets/icons/Tune.svg")];
+                names: root.fa ? ["فقط پایش", "خودکار", "ذخیره‌شده"] : ["Monitor only", "Auto", "Saved profile"];
+                selection: root.profile; limit: root.allowed ? 2 : 0; select(i) => {root.selected=i;}
+            }
+            Label {
+                y: 237px; height: 45px; width: parent.width; horizontal-alignment: root.fa ? right : left;
+                wrap: word-wrap; color: Ink.soft;
+                text: root.profile == 0 ? (root.fa ? "تنظیمات دستگاه تغییر نمی‌کند. قابلیت‌های پشتیبانی‌شده را در صفحهٔ سیستم ببینید." : "Keep device settings unchanged. See System for supported features.")
+                    : root.profile == 1 ? (root.fa ? "با شروع کنترل، فن‌ها خودکار، گرافیک عادی و توربو خاموش می‌شود." : "Start full control with automatic fans, normal GPU clocks and Turbo off.")
+                    : (root.fa ? "تنظیمات ذخیره‌شدهٔ این مدل اعمال می‌شود. بدون پروفایل، تنظیمات دستگاه حفظ می‌شود." : "Apply saved fan, power and lighting settings if available. Otherwise keep current settings.");
+            }
+            SetupHeading {
+                y: 289px; fa: root.fa; number: "02";
+                title: root.fa ? "هنگام ورود به ویندوز" : "At Windows sign-in";
+            }
+            start-mode := StartupChoice {
+                y: 328px; fa: root.fa;
+                selection: root.startup; limit: root.login < 0 ? -1 : root.ready && root.allowed ? 4 : 1;
+                select(i) => {root.startup=i;}
+            }
+            Label {
+                y: 376px; height: 52px; width: parent.width; horizontal-alignment: root.fa ? right : left;
+                wrap: word-wrap; color: root.failed ? Ink.rose : Ink.soft;
+                text: root.failed ? (root.fa ? "ذخیره نشد. دسترسی حساب را بررسی کنید." : "Could not save your choices. Check account access.")
+                    : root.login < 0 ? (root.fa ? "تنظیم ورود در اختیار نسخهٔ دیگری است یا در دسترس نیست." : "Startup is unavailable or managed by another copy.")
+                    : root.portable ? (root.fa ? "کنترل خودکار به سرویس نسخهٔ نصبی نیاز دارد. قبل از جابه‌جایی فایل، اجرای خودکار را خاموش کنید." : "Automatic control requires the installed service. Turn off tray startup before moving this folder.")
+                    : root.startup == 4 ? start-mode.last-hint
+                    : root.startup == 3 ? (root.fa ? "در هر ورود حتی با باتری، کنترل خودکار در پس‌زمینه فعال می‌شود." : "Enable Auto control in the tray at every sign-in, even on battery.")
+                    : root.startup == 2 ? (root.fa ? "فقط اگر هنگام ورود شارژر متصل باشد کنترل خودکار فعال می‌شود." : "Start in the tray. Enable Auto control only if plugged in at sign-in.")
+                    : root.startup == 1 ? (root.fa ? "برنامه کنار ساعت آماده است. کنترل را خودتان شروع کنید." : "Open in the tray. Start control yourself when needed.")
+                    : (root.fa ? "برنامه فقط وقتی خودتان آن را باز کنید اجرا می‌شود." : "Launch manually. You can change this later in Settings.");
+            }
+            Rectangle {y: 435px; height: 1px; background: Ink.edge;}
+            Action {
+                width: 140px; height: 40px; y: 452px; x: root.fa ? parent.width - self.width : 0px;
+                label: root.fa ? "رد کردن" : "Skip setup"; hit => {root.finish(-1, root.login);}
+            }
+            Action {
+                width: 221px; height: 40px; y: 452px; x: root.fa ? 0px : parent.width - self.width;
+                filled: true; available: !root.scanning; with-icon: true;
+                glyph: root.profile == 0 ? @image-url("../../assets/icons/Grid.svg") : @image-url("../../assets/icons/Shield.svg");
+                label: root.profile == 0 ? (root.fa ? "ورود به داشبورد" : "Open dashboard") : (root.fa ? "شروع کنترل کامل" : "Start full control");
+                hit => {root.finish(root.profile, root.startup);}
+            }
+        }
+    }
+}

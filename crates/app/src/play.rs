@@ -11,11 +11,6 @@ use slint::{ComponentHandle, Model};
 use std::{cell::RefCell, rc::Rc};
 pub use visibility::obscured;
 
-pub(crate) fn in_foreground(name: &str) -> bool {
-    let (_, pid) = hud::focus();
-    pid > 4 && hud::matches(pid, name)
-}
-
 #[derive(Default)]
 pub struct Session {
     pid: u32,

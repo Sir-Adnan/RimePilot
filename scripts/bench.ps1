@@ -68,21 +68,43 @@ function Get-RimePacing([string]$Log) {
     }
 }
 
-function Get-RimeSample($process) {
-    $records = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "Name LIKE 'rimepilot%'" -Property IDProcess,CreatingProcessID,WorkingSetPrivate,PercentProcessorTime,PrivateBytes,HandleCount
+# In the raw counter class ElapsedTime is the process start timestamp.
+# Windows may reuse an old parent's PID for a new, unrelated process.
+function Get-RimeMembers($records, [int]$HostId, [int]$ServiceId=0) {
     $members = @{}
-    $members[$process.Id] = 1
+    foreach ($rec in $records) {
+        $id = [int]$rec.IDProcess
+        if ($id -eq $HostId -or ($ServiceId -and $id -eq $ServiceId)) {
+            $members[$id] = [uint64]$rec.ElapsedTime
+        }
+    }
+    if (!$members.ContainsKey($HostId) -or ($ServiceId -and !$members.ContainsKey($ServiceId))) {
+        throw 'Missing process counters.'
+    }
     do {
         $last = $members.Count
         foreach ($rec in $records) {
-            if ($members.ContainsKey([int]$rec.CreatingProcessID)) { $members[[int]$rec.IDProcess] = 1 }
+            $parentId = [int]$rec.CreatingProcessID
+            if ($members.ContainsKey($parentId) -and [uint64]$rec.ElapsedTime -ge $members[$parentId]) {
+                $members[[int]$rec.IDProcess] = [uint64]$rec.ElapsedTime
+            }
         }
     } while ($last -ne $members.Count)
+    return $members
+}
+
+function Get-RimeSample($process, [int]$ServiceId=0) {
+    $records = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "Name LIKE 'rimepilot%'" -Property IDProcess,CreatingProcessID,ElapsedTime,WorkingSetPrivate,PercentProcessorTime,PrivateBytes,HandleCount
+    $members = Get-RimeMembers $records $process.Id $ServiceId
     $list = @($records | Where-Object { $members.ContainsKey([int]$_.IDProcess) })
     if (!$list.Count -or $process.HasExited) { throw 'Dashboard counters unavailable.' }
     $gpu = @{}
     $cpu = @{}
-    foreach ($item in $list) { $cpu[[int]$item.IDProcess] = [double]$item.PercentProcessorTime }
+    $resident = @{}
+    foreach ($item in $list) {
+        $cpu[[int]$item.IDProcess] = [double]$item.PercentProcessorTime
+        $resident[[int]$item.IDProcess] = $item.WorkingSetPrivate / 1MB
+    }
     try {
         $engines = Get-CimInstance Win32_PerfRawData_GPUPerformanceCounters_GPUEngine -Property Name,RunningTime -ErrorAction Stop
     } catch [Microsoft.Management.Infrastructure.CimException] {
@@ -95,7 +117,7 @@ function Get-RimeSample($process) {
         }
     }
     [pscustomobject]@{
-        Cpu=$cpu; Gpu=$gpu
+        Cpu=$cpu; Gpu=$gpu; Resident=$resident; Started=$members
         Power=[RimeBench]::Source()
         Handles=($list | Measure-Object HandleCount -Sum).Sum
         Commit=($list | Measure-Object PrivateBytes -Sum).Sum / 1MB
@@ -104,15 +126,15 @@ function Get-RimeSample($process) {
     }
 }
 
-function Measure-RimeInterval($process, $Seconds, [scriptblock]$Check = {}, [switch]$Raw) {
+function Measure-RimeInterval($process, $Seconds, [scriptblock]$Check = {}, [switch]$Raw, [int]$ServiceId=0) {
     Start-Sleep -Seconds 4
-    $first = Get-RimeSample $process
+    $first = Get-RimeSample $process -ServiceId $ServiceId
     & $Check $first
     $samples = [Collections.Generic.List[object]]::new()
     $samples.Add($first)
     do {
         Start-Sleep -Milliseconds 900
-        $current = Get-RimeSample $process
+        $current = Get-RimeSample $process -ServiceId $ServiceId
         & $Check $current
         $samples.Add($current)
     } while ($current.Time - $first.Time -lt $Seconds)

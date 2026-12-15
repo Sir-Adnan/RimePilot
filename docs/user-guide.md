@@ -1,16 +1,16 @@
 # User guide
 
-Open RimePilot normally. Choose **فارسی** in the header to switch languages. New installations start in English with Pearl and Smooth motion. Open [installation and updates](installation.md) for setup and upgrade instructions.
+Open RimePilot normally. Choose **فارسی** in the header to switch languages. Defaults are English, Pearl and Smooth. Choose your session profile and Windows startup behavior separately on [first run](windows-service.md#first-run). Open [installation and updates](installation.md) for setup and upgrade instructions.
 
 ## The window
 
 - **Overview** shows Windows CPU, memory and battery data. Hover a chart to see a timestamp and click to pin it. Use **Analyze** to zoom. **Compare halves** splits the displayed time at its midpoint. The right half is newer. Each average uses valid samples only. Change compares the rounded averages in percentage points (pp) or °C. A missing half leaves the difference blank (—). See the [interactive dashboard guide](native.md#smooth-interactions).
-- **System** opens [Device compatibility](device-support.md#device-compatibility). Check **Status** for your model and driver, **Hardware** for individual features and **Controls** for verified settings. Missing readings appear as a dash. **Read sensors** requests a read-only helper on supported machines. End that session before choosing **Enable control**.
-- **Enable control** requires a verified PT515-51 and separate Windows approval. Close competing fan controllers first. Saved hardware settings can take effect immediately. See [Safe Recovery](safe-recovery.md).
+- **System** opens [Device compatibility](device-support.md#device-compatibility). Check **Status** for your model and driver, **Hardware** for individual features and **Controls** for verified settings. Missing readings appear as a dash. **Read sensors** requests a read-only helper on supported machines. End that session before choosing **Enable full control**.
+- **Enable full control** requires a verified PT515-51. Full setup uses the [installed service](windows-service.md). Portable asks for Windows approval each session. Close competing fan controllers first. Saved hardware settings can take effect immediately. See [Safe Recovery](safe-recovery.md).
 - **Cooling**, **Performance** and **Lighting** show options for the selected hardware. See [pages](native.md#native-pages), [game profiles and RGB Studio](gaming.md) and [settings](settings-file.md).
 - **Performance → Smart Profiles** previews [game, power and thermal rules](gaming.md#smart-profiles-20). Choose **Off** to edit, **Preview** to check decisions and **Auto-apply** to opt in during a verified control session. The **Auto** fan mode returns cooling to firmware independently.
 - **Ctrl+K** searches commands in English and Persian. **Ctrl+Shift+M** opens the [Quick panel](native.md#quick-panel-and-window-settings). **Esc** returns to the dashboard. **Ctrl+Shift+H** hides it to the tray.
-- Choose **Close to tray**, **Minimize to tray** or **Start at sign-in** in Settings. Right-click the tray icon and choose **Exit** to stop the session. On a PT515-51 you can also [enable the PredatorSense button](predatorsense-button.md).
+- Choose **Close to tray**, **Minimize to tray** or **Start at sign-in** in Settings. Right-click the [tray icon](native.md#tray-menu) for readings and preset shortcuts during control. Choose **Exit** to stop the session. On a PT515-51 you can also [enable the PredatorSense button](predatorsense-button.md).
 
 If Windows asks for permission to read Acer sensors, open **System → Read sensors** and review the Windows prompt. After three complete readings, the panel confirms the CPU and GPU temperatures and all three fan speeds. An incomplete reading resets the count. The check never applies profiles. Use **End sensor access** to return to regular monitoring. See the [repeatable sensor check](device-support.md#read-only-field-check).
 

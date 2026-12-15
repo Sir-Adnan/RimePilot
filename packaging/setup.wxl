@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization Culture="en-us" Codepage="1256" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="WelcomeDlgTitle">{\WixUI_Font_Bigger}Welcome to RimePilot</String>
+  <String Id="WelcomeDlgDescription">Full setup includes the Windows service and a desktop shortcut. You can customize both.&#13;&#10;&#13;&#10;Enable hardware control in the app on supported laptops.</String>
+  <String Id="CustomizeDlgTitle">{\WixUI_Font_Title}Choose your setup</String>
+  <String Id="CustomizeDlgDescription">Keep both options for Full setup or select an icon to change it.</String>
+  <String Id="ExitDialogTitle">{\WixUI_Font_Bigger}RimePilot is ready</String>
+  <String Id="ExitDialogDescription">Open RimePilot from Start. Visit Settings &gt; Control access to review sign-in options.</String>
+</WixLocalization>

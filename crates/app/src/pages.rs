@@ -110,20 +110,12 @@ pub struct View<'a> {
     pub update: &'a crate::updates::State,
     pub games: &'a [(String, String)],
 }
-pub const PROFILES: [&str; 4] = ["auto", "eco", "balanced", "turbo"];
+pub use crate::control::{supported, PROFILES};
 
 pub fn current(state: &Value) -> &str {
     match state["mode"].as_str().unwrap_or_default() {
         "manual" if state["fan"][0] == "auto" && state["fan"][1] == "auto" => "auto",
         mode => mode,
-    }
-}
-
-pub fn supported(caps: &Value, mode: &str) -> bool {
-    match mode {
-        "auto" => caps["fans"][0] == true && caps["fans"][1] == true,
-        "manual" => true,
-        _ => caps[mode] == true,
     }
 }
 
@@ -471,14 +463,14 @@ impl View<'_> {
                 );
                 p.options(
                     t("Close to tray", "بستن در کنار ساعت"),
-                    "",
+                    t("Keep active control when closing the window", "با بستن پنجره، کنترل فعال بماند"),
                     &[off, on],
                     self.close_tray as i32,
                     vec![Intent::CloseTray; 2],
                 );
                 p.options(
                     t("Minimize to tray", "کمینه‌سازی در کنار ساعت"),
-                    "",
+                    t("Free dashboard memory when tracking is off", "آزادسازی حافظه در صورت خاموش بودن پایش بازی"),
                     &[off, on],
                     self.minimize_tray as i32,
                     vec![Intent::MinimizeTray; 2],
@@ -510,9 +502,14 @@ impl View<'_> {
                 if self.login >= 0 {
                     p.options(
                         title,
-                        t("Tray only · Current Windows user", "فقط کنار ساعت · حساب فعلی ویندوز"),
+                        match self.login {
+                            4 => t("Last preset on AC · Control access", "آخرین حالت با شارژر · مدیریت دسترسی"),
+                            2 => t("Auto on AC · Control access", "خودکار با شارژر · مدیریت دسترسی"),
+                            3 => t("Auto on AC and battery · Control access", "خودکار با برق و باتری · مدیریت دسترسی"),
+                            _ => t("Tray only · Current Windows user", "فقط کنار ساعت · حساب فعلی ویندوز"),
+                        },
                         &[off, on],
-                        self.login,
+                        self.login.min(1),
                         vec![Intent::Login; 2],
                     );
                 } else {

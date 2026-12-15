@@ -1,0 +1,38 @@
+import { Ink, Motion, Action } from "components.slint";
+
+export component Selector inherits Rectangle {
+    in property <bool> fa;
+    in property <[string]> names;
+    in property <[image]> icons;
+    in property <int> selection;
+    in property <int> limit;
+    callback select(int);
+    height: 44px; border-radius: 12px; background: Ink.edge.with-alpha(0.35);
+    private property <length> cell: self.width / max(1,names.length);
+    Rectangle {
+        visible: root.selection >= 0 && root.selection < root.names.length;
+        x: 3px + (root.fa ? root.names.length - 1 - root.selection : root.selection) * root.cell;
+        width: root.cell - 6px; height: parent.height - 6px;
+        border-width: 1px; border-radius: 10px; background: Ink.panel;
+        border-color: Ink.gold.with-alpha(0.48);
+        animate x { duration: Motion.glide; easing: ease-out; }
+    }
+    for name[i] in root.names: Action {
+        width: root.cell; x: (root.fa ? root.names.length - 1 - i : i) * root.cell;
+        available: i <= root.limit;
+        description: name + (root.selection == i ? (root.fa ? " · انتخاب شده" : " · Selected") : "");
+        with-icon: i < root.icons.length && self.width >= 148px;
+        glyph: self.with-icon ? root.icons[i] : @image-url("../../assets/icons/Check.svg");
+        label: name; foreground: i == root.selection ? Ink.gold : Ink.soft;
+        hit => {root.select(i);}
+    }
+}
+
+
+export component StartupChoice inherits Selector {
+    names: root.fa ? ["خاموش", "فقط کنار ساعت", "خودکار با برق", "همیشه خودکار", "آخرین با برق"]
+                   : ["Off", "Tray only", "Auto on AC", "Auto always", "Last on AC"];
+    out property <string> last-hint: root.fa
+        ? "با شارژر، آخرین حالت اقتصادی یا متعادل با تنظیمات استاندارد فعال می‌شود. در سایر حالت‌ها، خودکار. با باتری فقط کنار ساعت."
+        : "On AC, use the last stock Eco or Balanced preset. Other settings start in Auto. On battery, open in the tray only.";
+}

@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Include xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Property Id="RPLANGUAGE" Value="en" Secure="yes"/>
+  <Property Id="RpService" Value="1"/>
+  <Property Id="RpDesktop" Value="1"/>
+  <Binary Id="PilotRail" SourceFile="rail.bmp"/>
+  <UI>
+    <TextStyle Id="PilotTitle" FaceName="Segoe UI" Size="16" Bold="yes" Red="34" Green="24" Blue="39"/>
+    <TextStyle Id="PilotBody" FaceName="Segoe UI" Size="9" Red="45" Green="41" Blue="56"/>
+    <TextStyle Id="PilotLabel" FaceName="Segoe UI" Size="9" Bold="yes" Red="141" Green="55" Blue="32"/>
+    <Dialog Id="PilotEN" Width="426" Height="290" Title="RimePilot [ProductVersion]">
+      <Control Id="Art" Type="Bitmap" X="0" Y="0" Width="132" Height="290" TabSkip="yes" Text="PilotRail"/>
+      <Control Id="Brand" Type="Text" X="152" Y="36" Width="254" Height="26" NoPrefix="yes" Text="{\PilotTitle}Choose your setup"/>
+      <Control Id="Switch" Type="PushButton" X="347" Y="13" Width="59" Height="17" Text="فارسي">
+        <Publish Property="RPLANGUAGE" Value="fa">1</Publish>
+        <Publish Event="NewDialog" Value="PilotFA">1</Publish>
+      </Control>
+      <Control Id="Mode" Type="Text" X="152" Y="16" Width="189" Height="15" Text="{\PilotLabel}RIMEPILOT   /   [ProductVersion]"/>
+      <Control Id="Info" Type="Text" X="152" Y="68" Width="254" Height="29" Text="{\PilotBody}The dashboard and Start menu shortcut are included for everyone who uses this PC."/>
+      <Control Id="OptionsLine" Type="Line" X="152" Y="98" Width="254" Height="1" TabSkip="yes"/>
+      <Control Id="Service" Type="CheckBox" X="152" Y="108" Width="254" Height="16" Property="RpService" CheckBoxValue="1" Text="{\PilotBody}Windows service"/>
+      <Control Id="ServiceHint" Type="Text" X="164" Y="127" Width="242" Height="28" Text="{\PilotBody}Lets your account start hardware control on supported laptops without another admin prompt."/>
+      <Control Id="Desktop" Type="CheckBox" X="152" Y="161" Width="254" Height="16" Property="RpDesktop" CheckBoxValue="1" Text="{\PilotBody}Desktop shortcut"/>
+      <Control Id="DesktopHint" Type="Text" X="164" Y="180" Width="242" Height="17" Text="{\PilotBody}Add a RimePilot icon to the shared desktop."/>
+      <Control Id="StartLine" Type="Line" X="152" Y="201" Width="254" Height="1" TabSkip="yes"/>
+      <Control Id="Help" Type="Text" X="152" Y="209" Width="254" Height="30" Text="{\PilotBody}Choose your profile and Windows startup options when you first open RimePilot."/>
+      <Control Id="Install" Type="PushButton" X="316" Y="251" Width="90" Height="23" ElevationShield="yes" Default="yes" Text="Install">
+        <Publish Event="AddLocal" Value="Hardware">RpService</Publish>
+        <Publish Event="Remove" Value="Hardware">NOT RpService</Publish>
+        <Publish Event="AddLocal" Value="Shortcut">RpDesktop</Publish>
+        <Publish Event="Remove" Value="Shortcut">NOT RpDesktop</Publish>
+        <Publish Event="SpawnDialog" Value="OutOfDiskDlg">OutOfDiskSpace = 1</Publish>
+        <Publish Event="EndDialog" Value="Return">OutOfDiskSpace &lt;&gt; 1</Publish>
+      </Control>
+      <Control Id="Cancel" Type="PushButton" X="239" Y="251" Width="70" Height="23" Cancel="yes" Text="Cancel">
+        <Publish Event="EndDialog" Value="Exit">1</Publish>
+      </Control>
+    </Dialog>
+    <Dialog Id="PilotFA" Width="426" Height="290" Title="RimePilot [ProductVersion]">
+      <Control Id="Art" Type="Bitmap" X="0" Y="0" Width="132" Height="290" TabSkip="yes" Text="PilotRail"/>
+      <Control Id="Brand" Type="Text" X="152" Y="36" Width="254" Height="26" NoPrefix="yes" RightToLeft="yes" RightAligned="yes" Text="{\PilotTitle}انتخاب امکانات نصب"/>
+      <Control Id="Switch" Type="PushButton" X="152" Y="13" Width="59" Height="17" Text="English">
+        <Publish Property="RPLANGUAGE" Value="en">1</Publish>
+        <Publish Event="NewDialog" Value="PilotEN">1</Publish>
+      </Control>
+      <Control Id="Mode" Type="Text" X="217" Y="16" Width="189" Height="15" RightToLeft="yes" RightAligned="yes" Text="{\PilotLabel}رايم‌پايلوت   /   [ProductVersion]"/>
+      <Control Id="Info" Type="Text" X="152" Y="68" Width="254" Height="29" RightToLeft="yes" RightAligned="yes" Text="{\PilotBody}داشبورد و ميانبر منوي شروع براي همه کاربران اين دستگاه نصب مي‌شود."/>
+      <Control Id="OptionsLine" Type="Line" X="152" Y="98" Width="254" Height="1" TabSkip="yes"/>
+      <Control Id="Service" Type="CheckBox" X="152" Y="108" Width="254" Height="16" CheckBoxPropertyRef="RpService" RightToLeft="yes" RightAligned="yes" Text="{\PilotBody}سرويس ويندوز"/>
+      <Control Id="ServiceHint" Type="Text" X="152" Y="127" Width="242" Height="28" RightToLeft="yes" RightAligned="yes" Text="{\PilotBody}براي کنترل سخت‌افزار در مدل‌هاي سازگار، با حساب نصب‌کننده و بدون درخواست مجدد مجوز."/>
+      <Control Id="Desktop" Type="CheckBox" X="152" Y="161" Width="254" Height="16" CheckBoxPropertyRef="RpDesktop" RightToLeft="yes" RightAligned="yes" Text="{\PilotBody}ميانبر دسکتاپ"/>
+      <Control Id="DesktopHint" Type="Text" X="152" Y="180" Width="242" Height="17" RightToLeft="yes" RightAligned="yes" Text="{\PilotBody}ميانبر برنامه روي دسکتاپ همه کاربران قرار مي‌گيرد."/>
+      <Control Id="StartLine" Type="Line" X="152" Y="201" Width="254" Height="1" TabSkip="yes"/>
+      <Control Id="Help" Type="Text" X="152" Y="209" Width="254" Height="30" RightToLeft="yes" RightAligned="yes" Text="{\PilotBody}پروفايل و نحوه اجرا هنگام ورود به ويندوز را در اولين اجرا انتخاب کنيد."/>
+      <Control Id="Install" Type="PushButton" X="316" Y="251" Width="90" Height="23" ElevationShield="yes" Default="yes" Text="نصب">
+        <Publish Event="AddLocal" Value="Hardware">RpService</Publish>
+        <Publish Event="Remove" Value="Hardware">NOT RpService</Publish>
+        <Publish Event="AddLocal" Value="Shortcut">RpDesktop</Publish>
+        <Publish Event="Remove" Value="Shortcut">NOT RpDesktop</Publish>
+        <Publish Event="SpawnDialog" Value="OutOfDiskDlg">OutOfDiskSpace = 1</Publish>
+        <Publish Event="EndDialog" Value="Return">OutOfDiskSpace &lt;&gt; 1</Publish>
+      </Control>
+      <Control Id="Cancel" Type="PushButton" X="239" Y="251" Width="70" Height="23" Cancel="yes" Text="انصراف">
+        <Publish Event="EndDialog" Value="Exit">1</Publish>
+      </Control>
+    </Dialog>
+    <InstallUISequence>
+      <Show Dialog="PilotEN" Sequence="1250">NOT Installed AND NOT WIX_UPGRADE_DETECTED</Show>
+      <Show Dialog="WelcomeDlg" Sequence="1251">WIX_UPGRADE_DETECTED OR PATCH</Show>
+    </InstallUISequence>
+  </UI>
+</Include>

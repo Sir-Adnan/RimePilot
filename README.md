@@ -9,9 +9,9 @@
 Watch frame times while you play, trace a temperature spike and see how your battery is aging.<br>
 Tune cooling, performance and keyboard lighting on the Predator Triton 500 PT515-51.
 
-**Windows 10 & 11 x64**　·　Rust + Slint　·　English / [فارسی](#فارسی)　·　[What's new in 0.3.3](https://github.com/Sir-Adnan/RimePilot/releases/tag/v0.3.3)
+**Windows 10 & 11 x64**　·　Rust + Slint　·　English / [فارسی](#فارسی)　·　[What's new in 0.3.4](https://github.com/Sir-Adnan/RimePilot/releases/tag/v0.3.4)
 
-[**↓ Download for Windows**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.3/RimePilot-0.3.3-x64.msi)　　[**↓ Portable ZIP**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.3/RimePilot-0.3.3-x64.zip)　　[Check laptop support](#supported-laptops)
+[**↓ Download for Windows**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.4/RimePilot-0.3.4-x64.msi)　　[**↓ Portable ZIP**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.4/RimePilot-0.3.4-x64.zip)　　[Check laptop support](#supported-laptops)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/slint-smooth.png">
@@ -23,10 +23,19 @@ Tune cooling, performance and keyboard lighting on the Predator Triton 500 PT515
 
 </div>
 
+## One controller, two ways to run
+
+| Full setup · recommended | Portable ZIP |
+| :--- | :--- |
+| Install once, then start control without another UAC prompt on the installing account. Choose Auto or **Last on AC** for [smart startup](docs/windows-service.md#at-windows-sign-in). | Extract the whole folder and open normally. Approve the hardware helper per session. Keep `RimePilot.portable` beside the app. |
+| Includes an on-demand Windows service and a desktop shortcut by default. | No installed service. The same verified hardware controls are available on supported devices. |
+
+**Upgrading from 0.3.3?** [Remove the previous per-user installation first](docs/installation.md#upgrading-to-034). Keep your settings in AppData.
+
 ## Get started
 
-1. **Install or unpack.** The 0.3.3 packages are unsigned. [Verify the SHA-256 checksum](docs/installation.md#install), then run the MSI or extract the ZIP and open `RimePilot.exe`.
-2. **Open System.** Start normally, without administrator rights. Check the detected model, available sensors and controls. CPU load, memory and battery readings come from Windows.
+1. **Install or unpack.** The 0.3.4 packages are unsigned. [Verify the SHA-256 checksum](docs/installation.md#install), then run the MSI or extract the ZIP and open `RimePilot.exe`.
+2. **Choose your start.** Pick monitoring, Auto or your saved profile. Open **System** to review compatibility. Check the detected model, available sensors and controls. CPU load, memory and battery readings come from Windows.
 3. **Explore a spike.** In **Overview → Analyze**, scroll from five minutes down to twelve seconds. Click to pin a reading and step through nearby samples with <kbd>←</kbd> <kbd>→</kbd>.
 
 ## From launch to the last frame
@@ -87,15 +96,15 @@ Start with **Everyday**, **Gaming** or **Battery** in [Dashboard layout](docs/us
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> | Toggle the Quick panel. Press <kbd>Esc</kbd> to return. |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd> | Hide the dashboard in the system tray. |
 
-Choose **Close to tray** or **Start at sign-in** in Settings. On the PT515-51, the optional [PredatorSense key](docs/predatorsense-button.md) brings RimePilot forward or hides it again.
+Choose **Close to tray** or **Start at sign-in** in Settings. Right-click the [tray icon](docs/native.md#tray-menu) for temperatures, fan speeds and preset shortcuts during control. On the PT515-51, the optional [PredatorSense key](docs/predatorsense-button.md) brings RimePilot forward or hides it again.
 
 </details>
 
 ## Supported laptops
 
-RimePilot recognizes [25 Acer and ASUS models](docs/device-support.md#model-catalog). Open **System → Hardware** to see which features your laptop and drivers expose.
+RimePilot recognizes [39 Acer and ASUS models](docs/device-support.md#model-catalog). Open **System → Hardware** to see which features your laptop and drivers expose.
 
-| Laptop | Support in 0.3.3 |
+| Laptop | Support in 0.3.4 |
 | :--- | :--- |
 | **Acer Predator Triton 500 PT515-51** | The only model eligible for fan control, performance modes, automatic profile changes and keyboard lighting. **Read sensors** opens a separate read-only session. |
 | **Other Acer Predator, Helios and Nitro** | Windows monitoring and feature discovery where available. Select models qualify for a separate [80% charge limit check](docs/battery-care.md#firmware-limit). |
@@ -103,7 +112,7 @@ RimePilot recognizes [25 Acer and ASUS models](docs/device-support.md#model-cata
 | **Other Windows laptops** | CPU, memory, power and battery data where Windows provides them. |
 
 > [!IMPORTANT]
-> Hardware changes are experimental. Close other control utilities before choosing **Enable control**. Windows requests approval for a separate helper that can apply saved settings. After an interruption, [Safe Recovery](docs/safe-recovery.md) can attempt cleanup at the next approved connection.
+> Hardware changes are experimental. Close other control utilities before choosing **Enable full control**. Manual activation can apply saved settings. **End control** returns to monitoring. After an interruption, [Safe Recovery](docs/safe-recovery.md) can attempt cleanup at the next approved connection.
 
 **Missing your model?** Open **System → Review report**, remove personal details and [share a laptop report](https://github.com/Sir-Adnan/RimePilot/issues/new?template=laptop-report.md).
 
@@ -118,7 +127,7 @@ RimePilot recognizes [25 Acer and ASUS models](docs/device-support.md#model-cata
 
 [![نمای راست‌به‌چپ داشبورد رایم‌پایلوت](docs/images/slint-overview-fa.png)](docs/images/slint-overview-fa.png)
 
-<p dir="rtl">در نسخهٔ ۰٫۳٫۳، کنترل فن، حالت‌های عملکرد و نورپردازی فقط برای مدل <code>PT515-51</code> در نظر گرفته شده‌اند. تغییر تنظیمات سخت‌افزار هنوز آزمایشی است.</p>
+<p dir="rtl">در نسخهٔ نصبی، برای کنترل خودکار هنگام ورود به ویندوز، در تنظیمات «مدیریت دسترسی» را باز کنید و «همیشه» را انتخاب کنید. در نسخهٔ قابل‌حمل هر بار شروع کنترل به تأیید ویندوز نیاز دارد. در نسخهٔ ۰٫۳٫۴، کنترل فن، حالت‌های عملکرد و نورپردازی فقط برای مدل <code>PT515-51</code> در نظر گرفته شده‌اند. تغییر تنظیمات سخت‌افزار هنوز آزمایشی است.</p>
 
 </details>
 

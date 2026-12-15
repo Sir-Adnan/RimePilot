@@ -12,7 +12,12 @@ fn features(c: &Value, acer: bool, fa: bool, live: bool) -> Vec<Feature> {
             Some(true) if live && !read => t("Supported", "پشتیبانی می‌شود"),
             Some(true) => t("Detected", "شناسایی شد"),
         };
-        list.push(Feature { title: title.into(), status: label.into(), found: detected == Some(true) });
+        list.push(Feature {
+            title: title.into(),
+            status: label.into(),
+            found: detected == Some(true),
+            known: detected.is_some(),
+        });
     };
     for (i, name) in
         [t("CPU sensor", "حسگر پردازنده"), t("GPU sensor", "حسگر گرافیک"), t("System sensor", "حسگر سیستم")]
@@ -50,7 +55,7 @@ fn overview(provider: Provider, caps: &Value, limit: &str, probe: &str, fa: bool
     let t = |a, b| if fa { b } else { a };
     let mut list = Vec::new();
     let mut row = |title: &str, (label, found): (&str, bool)| {
-        list.push(Feature { title: title.into(), status: label.into(), found });
+        list.push(Feature { title: title.into(), status: label.into(), found, known: found });
     };
     let unknown = (t("Unverified", "تأیید نشده"), false);
     if provider == Provider::AsusInventory {
@@ -107,6 +112,64 @@ fn overview(provider: Provider, caps: &Value, limit: &str, probe: &str, fa: bool
     list
 }
 
+fn guidance(device: &Device, caps: &Value, probe: &str, fa: bool, live: bool) -> &'static str {
+    let t = |a, b| if fa { b } else { a };
+    if live && device.triton_controller() {
+        return t(
+            "Control is active. Hardware separates detected sensors from supported controls.",
+            "کنترل فعال است. در بخش سخت‌افزار، حسگرهای شناسایی‌شده و کنترل‌های پشتیبانی‌شده را ببینید.",
+        );
+    }
+    if device.provider == Provider::AsusInventory {
+        match (caps["asusInterface"].as_bool(), caps["asusDriverOk"].as_bool()) {
+            (Some(true), Some(false)) => {
+                return t(
+                    "Check ASUS System Control Interface in Device Manager, then scan again.",
+                    "در مدیریت دستگاه‌های ویندوز، وضعیت رابط کنترلی ایسوس را بررسی و دوباره اسکن کنید.",
+                )
+            }
+            (Some(false), _) => {
+                return t(
+                    "Check your model’s ASUS support page for the System Control Interface driver.",
+                    "در صفحهٔ پشتیبانی مدل خود در سایت ایسوس، درایور رابط کنترلی را بررسی کنید.",
+                )
+            }
+            _ => (),
+        }
+    }
+    if device.triton_controller() {
+        return match probe {
+            "mismatch" => t(
+                "Sensor layout differs from the verified model. Keep controls off and review the report.",
+                "چیدمان حسگرها متفاوت است. کنترل را خاموش نگه دارید و گزارش را بررسی کنید.",
+            ),
+            "permission" => t(
+                "Windows denied sensor access. Use Read sensors in Overview to request monitoring only.",
+                "ویندوز دسترسی را رد کرد. برای پایش در نمای کلی، خواندن حسگرها را انتخاب کنید.",
+            ),
+            "observing" | "stream" => t(
+                "Sensors are read-only. End monitoring before starting full control.",
+                "حسگرها در حالت فقط خواندنی هستند. پیش از کنترل کامل، پایش حسگرها را پایان دهید.",
+            ),
+            _ => t(
+                "View individual checks in Hardware. Start control from Overview after reviewing access.",
+                "نتیجهٔ بررسی‌ها در بخش سخت‌افزار است. پس از بررسی دسترسی، کنترل را از نمای کلی فعال کنید.",
+            ),
+        };
+    }
+    if device.profile_id().is_some() {
+        t(
+            "Model recognized. Fan and power controls still need verification. Review the report to help add support.",
+            "مدل شناسایی شد. کنترل فن و توان نیاز به تأیید دارد. برای کمک به افزودن پشتیبانی، گزارش را بررسی کنید.",
+        )
+    } else {
+        t(
+            "Include your model code separately when sharing the report. Leave out serial numbers.",
+            "هنگام اشتراک گزارش، کد مدل را جداگانه بنویسید. شمارهٔ سریال را ارسال نکنید.",
+        )
+    }
+}
+
 pub(super) fn populate(ui: &Dashboard, device: &Device, caps: &Value, probe: &str, live: bool) {
     let fa = ui.get_fa();
     let report = device.report(caps, probe);
@@ -119,9 +182,18 @@ pub(super) fn populate(ui: &Dashboard, device: &Device, caps: &Value, probe: &st
             title: if fa { "شناسهٔ پروفایل" } else { "Profile ID" }.into(),
             status: key.into(),
             found: true,
+            known: true,
         });
     }
+    let group = |known, found| {
+        let rows: Vec<_> = hardware.iter().filter(|v| v.known == known && v.found == found).cloned().collect();
+        ModelRc::from(rows.as_slice())
+    };
     ui.set_support(DeviceSummary {
+        guidance: guidance(device, facts, probe, fa, live).into(),
+        detected: group(true, true),
+        unavailable: group(true, false),
+        unverified: group(false, false),
         acer,
         model: device
             .profile_id()
@@ -135,6 +207,17 @@ pub(super) fn populate(ui: &Dashboard, device: &Device, caps: &Value, probe: &st
         hardware: ModelRc::from(hardware.as_slice()),
     });
     ui.set_report(format!("{report:#}").into());
+}
+
+#[test]
+fn absent_and_unverified_are_separate_in_both_languages() {
+    for fa in [false, true] {
+        let rows = features(&serde_json::json!({"sensors":[true,false,null]}), true, fa, false);
+        assert!(rows[0].known && rows[0].found);
+        assert!(rows[1].known && !rows[1].found);
+        assert!(!rows[2].known && !rows[2].found);
+        assert_ne!(rows[1].status, rows[2].status);
+    }
 }
 
 #[test]

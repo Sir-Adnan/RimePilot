@@ -1,4 +1,4 @@
-//! Win32 owns the shortcuts for the lifetime of a single control session.
+//! The resident host owns these shortcuts for the lifetime of a control session.
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     System::Threading::GetCurrentThreadId,

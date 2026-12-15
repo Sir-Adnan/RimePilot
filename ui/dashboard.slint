@@ -9,6 +9,7 @@ import { Wordmark } from "components/brand.slint";
 import { CoolingMap } from "pages/cooling-map.slint";
 import { BatteryCare, BatteryPoint, BatteryStats } from "pages/battery.slint";
 export { BatteryPoint, BatteryStats }
+import { FirstRun } from "pages/first-run.slint";
 import { Welcome } from "pages/welcome.slint";
 import { Studio, Deck, Look, Shelf } from "themes/style.slint";
 export { Studio, Deck, Look, Shelf }
@@ -17,6 +18,7 @@ import { Play, FrameBar, FrameReport } from "pages/play.slint";
 export { Play, FrameBar, FrameReport }
 export { Gaming, GameRule } from "pages/gaming.slint";
 export { Hsv, Editors, Knot, Curve, Lighting } from "components/editors.slint";
+import { ServiceSheet } from "pages/service.slint";
 import { AccessSheet } from "pages/access.slint";
 import { Navigation, Workspace, WorkspaceData, Entry } from "pages/workspace.slint";
 import { DeviceSummary, Feature } from "pages/compatibility.slint";
@@ -66,11 +68,14 @@ export component Dashboard inherits Window {
     callback park-preference();
     in-out property <int> theme <=> Ink.saved-theme;
     in property <WorkspaceData> workspace;
+    in property <bool> control-busy;
     in property <[string]> sensors;
     in property <string> notice;
     callback navigate(int);
     callback choose(int, int, string);
     in-out property <int> access;
+    callback hold-control(bool);
+    changed access => { if root.workspace.live { root.hold-control(root.access != 0); } }
     in property <bool> scanning;
     in property <string> competing;
     in property <string> report;
@@ -102,6 +107,11 @@ export component Dashboard inherits Window {
     }
     in property <bool> health-busy;
     callback read-health();
+    in property <string> service-status;
+    in property <bool> login-failed;
+    callback finish-setup(int, int);
+    callback save-login(int);
+    callback manage-service();
     callback confirm-access();
     callback connect-device();
     callback release-device();
@@ -307,6 +317,8 @@ export component Dashboard inherits Window {
         health: root.health; health-busy: root.health-busy;
         care => {root.care-open=true;}
         review => {root.access=5;}
+        scanning: root.scanning;
+        manage-service => {root.manage-service();}
         guide => {root.welcome=true;}
         triton-map: root.triton-map;
         open-map => {root.show-map=true;}
@@ -388,13 +400,13 @@ export component Dashboard inherits Window {
                 Label {color: Ink.gold; font-weight: 600; text: root.workspace.checking ? (root.fa ? "در حال بررسی دستگاه…" : "Verifying device…") : (root.fa ? "در انتظار تأیید ویندوز…" : "Waiting for Windows…");}
             }
             if root.workspace.can-enable || root.workspace.live: Action {
-                x: root.fa ? 132px : parent.width - self.width - 132px; width: 138px; height: 30px; with-icon: true; filled: !root.workspace.live; primary: true; available: !root.workspace.busy;
-                glyph: @image-url("../assets/icons/Shield.svg"); label: root.workspace.live ? (root.fa ? "پایان کنترل" : "End control") : (root.fa ? "فعال‌سازی کنترل" : "Enable control");
+                x: root.fa ? 132px : parent.width - self.width - 132px; width: 163px; height: 30px; with-icon: true; filled: !root.workspace.live; primary: true; available: !root.workspace.busy;
+                glyph: @image-url("../assets/icons/Shield.svg"); label: root.workspace.live ? (root.fa ? "پایان کنترل" : "End control") : (root.fa ? "فعال‌سازی کنترل کامل" : "Enable full control");
                 hit => { if root.workspace.live {root.release-device();} else {root.connect-device();} }
             }
             if root.workspace.can-read || root.workspace.observing || root.workspace.retry: Action {
                 width: 149px; height: 30px; primary: true;
-                private property <length> offset: root.workspace.can-enable ? 277px : 132px;
+                private property <length> offset: root.workspace.can-enable ? 302px : 132px;
                 x: root.fa ? offset : parent.width - self.width - offset; with-icon: true;
                 glyph: root.workspace.can-read || root.workspace.observing ? @image-url("../assets/icons/Thermal.svg") : @image-url("../assets/icons/Refresh.svg");
                 label: root.workspace.can-read ? (root.fa ? "خواندن حسگرها" : "Read sensors") : root.workspace.observing ? (root.fa ? "پایان دسترسی حسگر" : "End sensor access") : (root.fa ? "بررسی حسگرها" : "Retry sensors");
@@ -572,10 +584,38 @@ export component Dashboard inherits Window {
             x: parent.width - 174px; width: 38px; height: 34px; glyph: @image-url("../assets/icons/Tray.svg");
             description: root.fa ? "انتقال به کنار ساعت" : "Hide to tray";
             hit => { root.to-tray(); }
-            if self.hovered: Rectangle {
-                y: 38px; height: 28px; width: root.fa ? 152px : 100px;
-                background: Ink.panel; border-radius: 8px;
-                Label { text: root.fa ? "انتقال به کنار ساعت" : "Hide to tray"; color: Ink.white; }
+            private property <float> reveal: self.hovered ? 1 : 0;
+            animate reveal {duration:Motion.fast; easing:cubic-bezier(0.18,0.82,0.28,1);}
+            if self.reveal > 0: Rectangle {
+                private property <color> tone: root.workspace.live ? Ink.sage : Ink.gold;
+                y: 37px + 6px * parent.reveal; height: 68px; width: 302px; x: -145px;
+                opacity: parent.reveal;
+                background: Ink.panel; border-color: Ink.edge; border-width: 1px; border-radius: 13px;
+                drop-shadow-blur: 16px; drop-shadow-offset-y: 5px; drop-shadow-color: #090b1f26;
+                Rectangle {
+                    x: root.fa ? parent.width - 38px : 12px; y: 10px; height: 26px; width: 26px;
+                    background: parent.tone.with-alpha(0.13); border-radius: 8px;
+                    Symbol {width: 16px; source: @image-url("../assets/icons/Tray.svg"); tone: parent.tone;}
+                    private property <color> tone: parent.tone;
+                }
+                Label {
+                    x: root.fa ? 98px : 47px; y: 10px; height: 26px; width: 157px;
+                    horizontal-alignment: root.fa ? right : left; color: Ink.white; font-weight: 600;
+                    text: root.fa ? "انتقال به کنار ساعت" : "Hide to tray";
+                }
+                Label {
+                    x: root.fa ? 12px : parent.width - 96px; width: 84px; y: 10px; height: 26px;
+                    horizontal-alignment: root.fa ? left : right; font-size: 12px; color: Ink.dim; text: "Ctrl  Shift  H";
+                }
+                Label {
+                    x: 14px; y: 38px; height: 21px; width: parent.width - 28px;
+                    horizontal-alignment: root.fa ? right : left; font-size: 12px; color: parent.tone;
+                    text: Play.enabled ? (root.fa ? "پایش بازی در پس‌زمینه ادامه دارد" : "Game tracking stays in the background")
+                        : root.workspace.pending || root.control-busy || root.limit-busy || root.access != 0 ? (root.fa ? "پنجره تا پایان عملیات در حافظه می‌ماند" : "Window stays loaded until the action finishes")
+                        : root.workspace.live ? (root.fa ? "کنترل فعال می‌ماند و حافظهٔ داشبورد آزاد می‌شود" : "Keep control active and free dashboard memory")
+                        : root.workspace.observing ? (root.fa ? "دسترسی خواندن حسگرها پایان می‌یابد" : "End sensor access and close the dashboard")
+                        : (root.fa ? "حافظهٔ داشبورد آزاد می‌شود" : "Release dashboard memory");
+                }
             }
         }
         Action {
@@ -648,7 +688,26 @@ export component Dashboard inherits Window {
         done(p) => {root.dismiss-guide(p);}
     }
     if Studio.sheet > 0: Personalize {fa: root.fa;}
-    if root.access > 0: AccessSheet {
+    if root.access == 7: FirstRun {
+        fa: root.fa; login: root.login; failed: root.login-failed; device: root.device;
+        can-enable: root.workspace.can-enable; status: root.service-status; scanning: root.scanning;
+        competing: root.competing;
+        language => {root.language();}
+        finish(profile, startup) => {root.finish-setup(profile, startup);}
+    }
+    if root.access == 6: ServiceSheet {
+        width: parent.width; height: parent.height;
+        fa: root.fa; login: root.login; failed: root.login-failed;
+        save(mode) => {root.save-login(mode);}
+        via-service: root.workspace.via-service;
+        can-enable: root.workspace.can-enable; status: root.service-status; scanning: root.scanning;
+        close => {root.access=0;}
+        refresh => {root.manage-service();}
+        enable => {root.connect-device();}
+    }
+    if root.access > 0 && root.access < 6: AccessSheet {
+        portable: root.service-status == "portable";
+        ready: root.service-status == "ready" || root.service-status == "portable";
         width: parent.width; height: parent.height;
         kind: root.access; fa: root.fa; device: root.device; scanning: root.scanning;
         competing: root.competing; report: root.report;

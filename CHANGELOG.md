@@ -1,5 +1,18 @@
 # RimePilot
 
+## 0.3.4 · 2026-12-15
+
+[Release notes](docs/releases/v0.3.4.md) · [Upgrade guide](docs/installation.md) · [Control access](docs/windows-service.md)
+
+- Recognize 39 Acer and ASUS models. Filter hardware checks by result and get guidance for access, driver and sensor issues.
+- The redesigned installer explains each optional component and blocks side-by-side builds of the same version. The service checks its registered configuration and process identity before accepting a controller.
+- Automated benchmark sessions skip notification icon registration to avoid leaving a taskbar entry for each build directory.
+- Full setup installs an on-demand service and a desktop shortcut by default. English and Persian setup options lead into a new first-run profile and startup selector.
+- Keep an active control session in the tray while releasing the dashboard. Reopen to reconnect and resume recent charts.
+- Right-click for on-demand temperatures, fan speeds and three preset shortcuts while parked. Changing presets after automatic startup preserves saved keyboard lighting.
+- Choose Last on AC to recall a stock Eco or Balanced profile when plugged in. Opt in to Auto control at sign-in on AC or on both power sources. The portable ZIP offers interactive control with a separate administrator prompt.
+- The new MSI installs in Program Files. Remove older per-user builds first. Verified gaming controls remain limited to the PT515-51.
+
 ## 0.3.3 · 2026-12-15
 
 [Release notes](docs/releases/v0.3.3.md) · [Compatibility](docs/device-support.md) · [Upgrade guide](docs/installation.md)

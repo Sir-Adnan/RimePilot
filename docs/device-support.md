@@ -15,22 +15,28 @@ When `--inspect` is used, the entire window stays read-only for hardware. A fail
 
 ## Model catalog
 
-RimePilot 0.3.3 has 25 [exact profiles](../crates/hardware/src/device/catalog.rs). Each uses a built-in ID for game rules and battery history. Only the original PT515-51 has a gaming controller. The other 24 are tested with synthetic identity fixtures. Physical behavior on those machines remains unverified. The battery check has its own independent allowlist.
+RimePilot 0.3.4 has 39 [exact profiles](../crates/hardware/src/device/catalog.rs). Each uses a built-in ID for game rules and battery history. Only the original PT515-51 has a gaming controller. The other 38 are tested with synthetic identity fixtures. Physical behavior on those machines remains unverified. The battery check has its own independent allowlist.
 
 | Series | Product codes | Current path |
 | --- | --- | --- |
 | Predator Triton | PT515-51 | Three-slot layout and CPU/GPU check before control |
-| Predator Triton | PT515-52, PT14-51 | Acer read-only inventory |
-| Predator Helios | PH315-53, PH315-54, PH16-71, PH16-72, PH18-71 | Acer read-only inventory |
-| Predator Helios Neo | PHN16-71, PHN16-72 | Acer read-only inventory |
-| Nitro / Nitro V | AN16-41, AN515-57, AN515-58, AN517-54, ANV15-51 | Acer read-only inventory |
-| ROG Zephyrus | GA402RJ, GA402XV, GA403UV, GU605MI | Windows PnP inventory |
-| ROG Strix | G614JV, G834JY | Windows PnP inventory |
-| TUF Gaming | FX507ZM, FX507VV, FA507NV, FA617NS | Windows PnP inventory |
+| Predator Triton | PT515-52, PT14-51, PT315-53, PT516-52S | Acer read-only inventory |
+| Predator Helios | PH315-53, PH315-54, PH315-55, PH317-55, PH16-71, PH16-72, PH18-71, PH18-72 | Acer read-only inventory |
+| Predator Helios Neo | PHN16-71, PHN16-72, PHN18-71 | Acer read-only inventory |
+| Nitro / Nitro V | AN16-41, AN16-51, AN515-45, AN515-57, AN515-58, AN517-54, AN517-55, ANV15-41, ANV15-51 | Acer read-only inventory |
+| ROG Zephyrus | GA402RJ, GA402XV, GA403UV, GA403UI, GU605MI | Windows PnP inventory |
+| ROG Strix | G614JV, G614JI, G834JY | Windows PnP inventory |
+| TUF Gaming | FX507ZM, FX507VV, FX507ZI4, FA507XI, FA507NV, FA617NS | Windows PnP inventory |
 
 ### Evidence for the expanded catalog
 
-The new Acer product strings occur in the upstream [Acer WMI model table](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/acer-wmi.c) or the [Acer battery table](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/acer-wmi-battery.c). Only product names inform recognition. Linux driver behavior cannot validate Windows hardware controls.
+Public identity records for the 14 models added in 0.3.4 are grouped below. Recognition uses the exact product aliases in the catalog. These records establish names only.
+
+- Acer Triton and Helios · [PT516-52S](https://browser.geekbench.com/v6/compute/5663333), [PT315-53](https://browser.geekbench.com/v5/compute/3380681), [PH315-55](https://browser.geekbench.com/v7/cpu/1094247), [PH317-55](https://browser.geekbench.com/v5/cpu/7646026), [PH18-72](https://browser.geekbench.com/v6/cpu/19148833), [PHN18-71](https://browser.geekbench.com/v6/compute/4353605)
+- Acer Nitro · [ANV15-41](https://browser.geekbench.com/v7/cpu/1086968), [AN515-45](https://browser.geekbench.com/v7/gpu/213045), [AN517-55](https://browser.geekbench.com/v6/cpu/17162772), [AN16-51](https://browser.geekbench.com/v7/gpu/457468)
+- ASUS ROG and TUF · [G614JI](https://browser.geekbench.com/v7/gpu/485528), [GA403UI](https://browser.geekbench.com/v6/compute/6995357), [FX507ZI4](https://browser.geekbench.com/v6/compute/4644823), [FA507XI](https://browser.geekbench.com/v7/cpu/1059095)
+
+Earlier Acer product strings occur in the upstream [Acer WMI model table](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/acer-wmi.c) or the [Acer battery table](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/acer-wmi-battery.c). Only product names inform recognition. Linux driver behavior cannot validate Windows hardware controls.
 
 Public system records supply the full ASUS product aliases for [GA402XV](https://browser.geekbench.com/v7/gpu/481047), [GA403UV](https://browser.geekbench.com/v6/compute/6972629), [GU605MI](https://browser.geekbench.com/v7/cpu/4341), [G614JV](https://browser.geekbench.com/v6/cpu/19595832), [G834JY](https://browser.geekbench.com/v5/compute/6816092), [FX507VV](https://browser.geekbench.com/v4/compute/5329743), [FA507NV](https://browser.geekbench.com/v4/compute/5332601) and [FA617NS](https://browser.geekbench.com/v6/cpu/19573137). Matching requires the complete product alias or the exact short code with a recognized manufacturer. Added suffixes and mismatched codes cannot select that profile.
 
@@ -42,7 +48,7 @@ The [ASUS adapter](../crates/hardware/src/device/asus.rs) checks only present de
 
 [Persian layout in the Amber theme](images/slint-device-fa.png)
 
-Select **Status** to see how closely the identity matches and which interfaces responded. **Hardware** lists individual vendor features. **Controls** shows relevant system options when an Acer adapter is present. The laptop illustration is generic. All displayed model data comes from the current device.
+Select **Status** to see how closely the identity matches and which interfaces responded. **Hardware** filters checks by detected features (including active support), explicit unavailability or missing evidence. The counts describe individual checks. They do not measure a laptop’s compatibility as a percentage. Status guidance covers Windows permissions, layout mismatches and ASUS driver issues. **Controls** shows relevant system options when an Acer adapter is present. The laptop illustration is generic. All displayed model data comes from the current device.
 
 A recognized family can still receive inventory without an exact profile. A missing driver name or a failed check cannot establish what the firmware supports. Only the PT515-51 can load or save hardware settings. Its [migration](settings-file.md) preserves the old configuration.
 

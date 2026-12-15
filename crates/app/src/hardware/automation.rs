@@ -1,9 +1,6 @@
 //! Session switches are never persisted or armed by a file import.
-use super::{active, hotkeys::Hotkeys, rules, save_error, Bridge, Dashboard};
-use crate::{
-    pages::{supported, PROFILES},
-    GameRule, Gaming,
-};
+use super::{active, save_error, Bridge, Dashboard};
+use crate::{control::rules, GameRule, Gaming};
 use rimepilot_hardware::{
     controller::PowerGate,
     device::Device,
@@ -25,7 +22,6 @@ pub(super) struct Automation {
     generation: i32,
     mode: i32,
     matched: i32,
-    keys: Option<Hotkeys>,
 }
 impl Automation {
     pub fn load(device: &Device, inspect: bool) -> Self {
@@ -107,7 +103,6 @@ impl Automation {
         true
     }
     pub fn stop(&mut self, ui: &Dashboard) {
-        self.keys = None;
         ui.global::<Gaming>().set_keys(false);
         self.watch(ui, 0);
     }
@@ -117,32 +112,31 @@ impl Automation {
         self.preview = Policy::default();
         self.gate.update(false, None);
         g.set_reason("".into());
-        if self.mode != 0 && mode != 0 {
-            self.mode = mode;
-            g.set_mode(mode);
-            self.preview_power(ui);
-            return;
+        if self.mode == 0 || mode == 0 {
+            self.matched = -1;
         }
         self.generation = self.generation.wrapping_add(1);
         let token = self.generation;
         self.watcher = None;
-        self.matched = -1;
-        if mode != 0 && !self.config.games.is_empty() {
+        if mode == 1 && !self.config.games.is_empty() {
             let weak = ui.as_weak();
-            self.watcher = rules::watch(&self.config.games, move |index| {
+            self.watcher = rules::watch(&self.config.games, self.matched, move |index| {
                 weak.upgrade_in_event_loop(move |ui| {
                     ui.global::<Gaming>().invoke_result(token, index);
                 })
                 .is_ok()
             });
         }
-        self.mode =
-            if self.watcher.is_some() || (self.config.games.is_empty() && self.config.battery) { mode } else { 0 };
+        self.mode = if mode == 2 || self.watcher.is_some() || (self.config.games.is_empty() && self.config.battery) {
+            mode
+        } else {
+            0
+        };
         if self.mode == 0 {
             ui.global::<crate::Play>().invoke_action(0);
         }
         g.set_mode(self.mode);
-        g.set_matched(-1);
+        g.set_matched(self.matched);
         self.preview_power(ui);
         if self.mode != mode {
             ui.set_notice(if ui.get_fa() { "شروع تشخیص ممکن نشد" } else { "Could not start detection" }.into());
@@ -150,11 +144,7 @@ impl Automation {
     }
 
     fn target(&self) -> Option<Target> {
-        self.config
-            .games
-            .get(self.matched as usize)
-            .and_then(|(_, name)| Target::parse(name))
-            .or(self.config.battery.then_some(Target::Standby))
+        self.config.target(self.matched)
     }
 
     pub(super) fn preview_power(&mut self, ui: &Dashboard) {
@@ -185,41 +175,50 @@ impl Automation {
         ui.global::<Gaming>().set_reason(reason.into());
     }
 
-    fn pending(&self, state: &Value) -> Option<Value> {
-        let target = if self.mode == 2 { self.target() } else { None };
-        let threshold = if target == Some(Target::Balanced) { self.config.threshold } else { 0 };
-        if target.map(Target::name) == state["game"].as_str()
-            && u64::from(threshold) == state["guard"].as_u64().unwrap_or(0)
-        {
-            return None;
-        }
-        Some(if threshold == 0 { json!(target.map(Target::name)) } else { json!(["balanced", threshold]) })
-    }
-}
-impl Bridge {
-    pub(super) fn reconcile(&mut self, ui: &Dashboard) {
-        if self.busy || !self.live() {
-            return;
-        }
-        if let Some(arg) = self.automation.pending(&self.state) {
-            if arg.is_null() || ui.get_access() == 0 {
-                self.submit(ui, "game", &arg);
-            }
+    // Only the read-only preview runs in the renderer. The host owns the
+    // authoritative match, manual override and shortcuts during control.
+    pub(super) fn restore(&mut self, ui: &Dashboard, packet: &Value, preview: bool) {
+        if let Some(config) = packet["rules"].as_str().and_then(rules::Config::parse) {
+            self.config = config;
+            self.publish(ui);
+            // Rebuild local presentation only. switch-mode would submit a
+            // second request, replacing the host's debounced foreground match.
+            self.watch(ui, 2);
+        } else if (preview || packet["paused"].is_number()) && !self.damaged {
+            self.watch(ui, 1);
+            ui.global::<Gaming>().set_pause_reason(packet["paused"].as_i64().unwrap_or_default() as i32);
         }
     }
 
-    pub(super) fn observe_mode(&mut self, ui: &Dashboard, next: &Value, packet: &Value) {
-        if self.automation.mode == 2
-            && (next["mode"] == "turbo"
-                || (self.state["game"].is_string() && next["game"].is_null() && packet["ok"] != "game")
-                || matches!(packet["ok"].as_str(), Some("mode" | "oc" | "pct" | "fan"))
-                || packet["error"].is_string())
-        {
-            self.automation.watch(ui, 1);
-            ui.global::<Gaming>().set_pause_reason(if packet["error"].is_string() { 2 } else { 1 });
+    pub(super) fn observe(&mut self, ui: &Dashboard, packet: &Value) {
+        let gaming = ui.global::<Gaming>();
+        if let Some(keys) = packet["keys"].as_bool() {
+            gaming.set_keys(keys);
+            if packet["unavailable"] == true {
+                ui.set_notice(
+                    if ui.get_fa() {
+                        "میان‌بر در دسترس نیست یا در برنامهٔ دیگری فعال است"
+                    } else {
+                        "Shortcuts unavailable or already in use."
+                    }
+                    .into(),
+                );
+            }
         }
-        if self.automation.mode == 2 {
-            ui.global::<Gaming>().set_reason(next["reason"].as_str().unwrap_or("").into());
+        if self.mode != 2 {
+            return;
+        }
+        if let Some(reason) = packet["paused"].as_i64() {
+            self.watch(ui, 1);
+            gaming.set_pause_reason(reason as i32);
+            return;
+        }
+        if let Some(n) = packet["matched"].as_i64() {
+            self.matched = n as i32;
+            gaming.set_matched(self.matched);
+        }
+        if packet["state"].is_object() {
+            gaming.set_reason(packet["state"]["reason"].as_str().unwrap_or("").into());
         }
     }
 }
@@ -279,8 +278,22 @@ pub(super) fn bind(ui: &Dashboard, bridge: &Rc<RefCell<Bridge>>) {
         if b.automation.mode == mode {
             return;
         }
+        if mode == 2 || b.automation.mode == 2 {
+            let config = if mode == 2 {
+                let Some(raw) = rules::encode(&b.automation.config) else {
+                    super::invalid(&ui);
+                    return;
+                };
+                json!([raw, b.automation.matched])
+            } else {
+                Value::Null
+            };
+            if !crate::session::request("rules", &config) {
+                ui.set_notice(if ui.get_fa() { "ارتباط قطع شد" } else { "Connection lost" }.into());
+                return;
+            }
+        }
         b.automation.watch(&ui, mode);
-        b.reconcile(&ui);
     });
     let weak = ui.as_weak();
     let b = bridge.clone();
@@ -299,7 +312,6 @@ pub(super) fn bind(ui: &Dashboard, bridge: &Rc<RefCell<Bridge>>) {
         }
         b.automation.preview_power(&ui);
         ui.global::<Gaming>().set_matched(index);
-        b.reconcile(&ui);
     });
     let weak = ui.as_weak();
     let b = bridge.clone();
@@ -307,83 +319,8 @@ pub(super) fn bind(ui: &Dashboard, bridge: &Rc<RefCell<Bridge>>) {
         let Some(ui) = weak.upgrade().filter(active) else {
             return;
         };
-        let mut b = b.borrow_mut();
-        if ui.get_access() != 0 || !b.live() {
-            return;
-        }
-        if b.automation.keys.take().is_none() {
-            let weak = ui.as_weak();
-            b.automation.keys = Hotkeys::register(move |id, n| {
-                weak.upgrade_in_event_loop(move |ui| {
-                    ui.global::<Gaming>().invoke_shortcut(id as i32, n as i32);
-                })
-                .is_ok()
-            });
-            if b.automation.keys.is_none() {
-                ui.set_notice(
-                    if ui.get_fa() {
-                        "میان‌بر در دسترس نیست یا در برنامهٔ دیگری فعال است"
-                    } else {
-                        "Shortcuts unavailable or already in use."
-                    }
-                    .into(),
-                );
-            }
-        }
-        ui.global::<Gaming>().set_keys(b.automation.keys.is_some());
-    });
-    let weak = ui.as_weak();
-    let b = bridge.clone();
-    g.on_shortcut(move |token, n| {
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        let mut b = b.borrow_mut();
-        let Some(&mode) = PROFILES.get(n as usize) else {
-            return;
-        };
-        if ui.get_access() == 0
-            && b.live()
-            && !b.busy
-            && b.automation.keys.as_ref().is_some_and(|keys| keys.0 == token as u32)
-            && supported(&b.caps, mode)
-        {
-            b.submit(&ui, "mode", &json!(mode));
+        if ui.get_access() == 0 && b.borrow().live() {
+            let _ = crate::session::request("keys", &Value::Bool(!ui.global::<Gaming>().get_keys()));
         }
     });
-}
-
-#[test]
-fn matched_rules_have_priority_and_never_forward_executable_names() {
-    let mut a = Automation {
-        config: rules::Config {
-            battery: true,
-            threshold: 85,
-            games: vec![("Private.exe".into(), "balanced".into()), ("Second.exe".into(), "eco".into())],
-        },
-        matched: -1,
-        mode: 2,
-        ..Default::default()
-    };
-    let standby = json!({"game":"standby","guard":0});
-    assert_eq!(a.pending(&Value::Null), Some(json!("standby")));
-    assert_eq!(a.pending(&standby), None);
-    a.matched = 0;
-    assert_eq!(a.pending(&standby), Some(json!(["balanced", 85])));
-    let hot = json!({"game":"balanced","mode":"eco","guard":85,"reason":"thermal"});
-    assert_eq!(a.pending(&hot), None);
-    a.matched = 1;
-    assert_eq!(a.pending(&hot), Some(json!("eco")));
-    a.matched = -2;
-    assert_eq!(a.pending(&hot), Some(json!("standby")));
-    a.config.battery = false;
-    assert_eq!(a.pending(&hot), Some(Value::Null));
-    a.matched = 0;
-    a.config.threshold = 0;
-    assert_eq!(a.pending(&hot), Some(json!("balanced")));
-    for mode in [0, 1] {
-        a.mode = mode;
-        assert_eq!(a.pending(&hot), Some(Value::Null));
-        assert_eq!(a.pending(&Value::Null), None);
-    }
 }

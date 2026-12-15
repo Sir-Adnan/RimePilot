@@ -102,7 +102,7 @@ pub use migration::migrate_preferences;
 /// Base path used for shared preferences. Hardware settings live under profiles.
 #[must_use]
 pub fn path() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("RimePilot").join("settings.ini"))
+    Some(PathBuf::from(crate::system::app_data()?).join("RimePilot").join("settings.ini"))
 }
 
 /// A model directory exists only for exact, catalogued identities.
@@ -171,7 +171,7 @@ fn load_profile(p: &Path, legacy: &Path) -> io::Result<Option<Settings>> {
 pub(crate) fn load() -> io::Result<Option<Settings>> {
     crate::system::as_plain_user(|| {
         let p = hardware_file()?;
-        let base = std::env::var_os("APPDATA").ok_or(io::ErrorKind::NotFound)?;
+        let base = crate::system::app_data().ok_or(io::ErrorKind::NotFound)?;
         migration::hardware(Path::new(&base), &p)
     })
 }

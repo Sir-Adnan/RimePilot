@@ -1,7 +1,10 @@
 import { Motion, Ink, Label, Action, Symbol, Spotlight } from "../components/components.slint";
 
-export struct Feature {title: string, status: string, found: bool}
-export struct DeviceSummary {series: string, model:string, identity: string, acer: bool, overview: [Feature], hardware: [Feature]}
+import { Selector } from "../components/selector.slint";
+
+export struct Feature {title: string, status: string, found: bool, known: bool}
+export struct DeviceSummary {series: string, model:string, identity: string, acer: bool, overview: [Feature], hardware: [Feature],
+    detected: [Feature], unavailable: [Feature], unverified: [Feature], guidance: string}
 
 // A generic silhouette. This is branding, never a claim about a particular chassis.
 component Notebook inherits Rectangle {
@@ -159,9 +162,13 @@ export component SupportList inherits Rectangle {
         }
         Rectangle {
             width:140px; height:27px; border-radius:9px; x:root.fa ? 4px : parent.width - self.width - 4px;
-            private property <color> tone:item.found ? Ink.sage : Ink.dim;
+            private property <color> tone:item.found ? Ink.sage : item.known ? Ink.rose : Ink.dim;
             background:self.tone.with-alpha(item.found ? 0.11 : 0.07);
-            Rectangle {width:6px; height:self.width; border-radius:3px; x:root.fa ? parent.width - 18px : 12px; background:parent.tone;}
+            Symbol {
+                width:14px; x:root.fa ? parent.width - 22px : 8px; tone:parent.tone;
+                source:item.found ? @image-url("../../assets/icons/Check.svg") : item.known ?
+                    @image-url("../../assets/icons/X.svg") : @image-url("../../assets/icons/Info.svg");
+            }
             Label {width:116px; x:root.fa ? 2px : 22px; color:parent.tone; text:item.status; font-size:12px; horizontal-alignment:center;}
         }
         Rectangle {height:1phx; y:parent.height - 1phx; background:Ink.edge.with-alpha(0.72);}
@@ -179,5 +186,29 @@ export component SupportNote inherits Rectangle {
             x:root.fa ? 14px : 44px; width:parent.width - 58px; height:56px; wrap:word-wrap;
             horizontal-alignment:root.fa ? right : left; color:Ink.soft; text:root.message;
         }
+    }
+}
+
+export component HardwareChecks inherits Rectangle {
+    in property <DeviceSummary> support;
+    in property <bool> fa;
+    private property <int> filter: 0;
+    private property <[Feature]> rows: filter == 1 ? support.detected : filter == 2 ? support.unavailable :
+        filter == 3 ? support.unverified : support.hardware;
+    height: 58px + max(66px, rows.length * 45px);
+    Selector {
+        height: 40px; y: 5px; fa: root.fa; limit: 3; selection: root.filter;
+        names: [
+            (root.fa ? "همه" : "All") + "  " + root.support.hardware.length,
+            (root.fa ? "شناسایی شده" : "Detected") + "  " + root.support.detected.length,
+            (root.fa ? "ناموجود" : "Unavailable") + "  " + root.support.unavailable.length,
+            (root.fa ? "تأیید نشده" : "Unverified") + "  " + root.support.unverified.length
+        ];
+        select(i) => {root.filter=i;}
+    }
+    if root.rows.length > 0: SupportList {y: 53px; fa: root.fa; items: root.rows;}
+    if root.rows.length == 0: Label {
+        y: 58px; height: 55px; color: Ink.dim; horizontal-alignment: center;
+        text: root.fa ? "در این دسته موردی وجود ندارد" : "No checks in this category";
     }
 }

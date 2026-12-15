@@ -56,6 +56,29 @@ pub fn system32_exe(name: &str) -> PathBuf {
     dir.join(name)
 }
 
+use rimepilot_broker::service::Desktop;
+
+thread_local! {
+    static DESKTOP: std::cell::OnceCell<Desktop> = const { std::cell::OnceCell::new() };
+}
+
+/// A service process handles just one desktop on this thread. Never substitute
+/// the service profile or a restricted SYSTEM token for the authenticated user.
+pub(crate) fn with_desktop(desktop: Desktop, run: impl FnOnce() -> bool) -> bool {
+    DESKTOP.with(|cell| cell.set(desktop).is_ok()) && run()
+}
+
+pub(crate) fn desktop_active() -> bool {
+    DESKTOP.with(|cell| cell.get().is_some_and(Desktop::connected))
+}
+
+pub(crate) fn app_data() -> Option<OsString> {
+    DESKTOP.with(|cell| match cell.get() {
+        Some(desktop) => Some(desktop.app_data().as_os_str().to_owned()),
+        None => std::env::var_os("APPDATA"),
+    })
+}
+
 /// Run `f` as the user without the Administrators group and without privileges, as an
 /// unelevated program of the user would run.
 ///
@@ -66,12 +89,26 @@ pub fn system32_exe(name: &str) -> PathBuf {
 /// # Errors
 /// When the restricted token can't be made or used (`f` is not run then), or `f`'s error.
 pub fn as_plain_user<T>(f: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
-    let token = plain_user_token()?;
-    unsafe { ImpersonateLoggedOnUser(*token)? };
-    let result = f();
-    // A failed revert would leave this thread with fewer rights, never more.
-    let _ = unsafe { RevertToSelf() };
-    result
+    DESKTOP.with(|cell| {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                if unsafe { RevertToSelf() }.is_err() {
+                    std::process::abort();
+                }
+            }
+        }
+        let local;
+        let token = if let Some(desktop) = cell.get() {
+            desktop.user()
+        } else {
+            local = plain_user_token()?;
+            *local
+        };
+        unsafe { ImpersonateLoggedOnUser(token)? };
+        let _restore = Restore;
+        f()
+    })
 }
 
 /// This process's token with the Administrators group deny-only and all privileges removed.

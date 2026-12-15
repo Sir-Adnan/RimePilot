@@ -140,7 +140,7 @@ fn configure_eco_plan(plan: &GUID) -> Result<()> {
 /// A file in `%APPDATA%\RimePilot`. Changed only through `system::as_plain_user`: the user
 /// controls this folder.
 fn app_data_file(name: &str) -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("RimePilot").join(name))
+    Some(PathBuf::from(crate::system::app_data()?).join("RimePilot").join(name))
 }
 
 // A 0.3.1 session may have been interrupted before the user upgraded.
@@ -149,7 +149,7 @@ fn recovery_paths() -> impl Iterator<Item = PathBuf> {
     ["RimePilot", "RustyPredator"].into_iter().flat_map(|folder| {
         [PREV_PLAN_FILE, OLD_PREV_PLAN_FILE]
             .into_iter()
-            .filter_map(move |file| Some(PathBuf::from(std::env::var_os("APPDATA")?).join(folder).join(file)))
+            .filter_map(move |file| Some(PathBuf::from(crate::system::app_data()?).join(folder).join(file)))
     })
 }
 

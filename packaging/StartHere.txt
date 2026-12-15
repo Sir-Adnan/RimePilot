@@ -9,7 +9,20 @@ Monitoring starts without administrator privileges. --inspect keeps the
 hardware controls locked. Only Acer PT515-51 has gaming controls.
 Separate battery checks depend on the exact model and firmware.
 Never run another fan controller at the same time. Close competing tools
-before approving a helper. Live firmware validation is still pending.
+before starting control. Live firmware validation is still pending.
+
+Full MSI setup includes a desktop shortcut and an on-demand Windows
+service. For control, open the installed copy from Start under the
+installing account. In the ZIP, keep RimePilot.portable beside the EXE.
+Portable control uses Windows approval for each session. Open normally.
+On first run, choose Monitor only, Auto or your saved hardware profile.
+Automatic control at sign-in requires the installed service.
+Settings > Control access offers Off, Tray only, Auto on AC, Auto always
+and Last on AC. Last on AC recalls standard Eco or Balanced presets when
+plugged in. Other profiles start in Auto. All startup modes keep Turbo off.
+Right-click the tray during control for temperatures and fan speeds.
+With the dashboard unloaded, choose Auto, Eco or Balanced there.
+Uninstall the earlier per-user MSI before switching to Full setup.
 
 On Acer PT515-51 open Settings and enable PredatorSense key, Close to tray
 and Start at sign-in to keep the button available. For an optional system

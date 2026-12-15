@@ -11,12 +11,10 @@ use rimepilot_hardware::{
 };
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc};
-use std::{cell::RefCell, rc::Rc};
-mod access;
+use std::{cell::RefCell, rc::Rc, sync::mpsc};
+pub(crate) mod access;
 mod automation;
 mod compatibility;
-mod hotkeys;
-mod rules;
 
 pub(crate) fn eligible(provider: Provider, inspection: bool, probe: &str) -> bool {
     !inspection && provider == Provider::Triton515 && matches!(probe, "stream" | "permission" | "unavailable" | "lost")
@@ -74,6 +72,28 @@ fn load_games(device: &Device) -> Option<Vec<(String, String)>> {
     (games.len() <= 32 && games.iter().all(|(n, m)| valid_game(n, m))).then_some(games)
 }
 
+// Read-only sessions are intentionally local and can never switch roles.
+enum Connection {
+    Sensors(Client),
+    Control { checking: bool },
+}
+
+impl Connection {
+    fn checking(&self) -> bool {
+        match self {
+            Self::Sensors(client) => client.checking(),
+            Self::Control { checking } => *checking,
+        }
+    }
+
+    fn sample(&self) -> bool {
+        match self {
+            Self::Sensors(client) => client.send("sample", &Value::Null),
+            Self::Control { .. } => crate::session::request("sample", &Value::Null),
+        }
+    }
+}
+
 struct Bridge {
     device: Device,
     inspect: bool,
@@ -81,7 +101,10 @@ struct Bridge {
     sensors: crate::thermal::Sensors,
     checks: crate::diagnostics::validation::Checks,
     sensor_status: &'static str,
-    client: Option<Client>,
+    client: Option<Connection>,
+    inbox: mpsc::Receiver<Value>,
+    charts: Rc<RefCell<crate::Monitor>>,
+    preview_on_return: bool,
     state: Value,
     caps: Value,
     probe: String,
@@ -99,18 +122,19 @@ struct Bridge {
 
 impl Bridge {
     fn live(&self) -> bool {
-        self.client.is_some() && self.caps.is_object() && self.state.is_object()
+        matches!(self.client, Some(Connection::Control { .. })) && self.caps.is_object() && self.state.is_object()
     }
     fn can_enable(&self) -> bool {
         self.client.is_none() && eligible(self.device.provider, self.inspect, &self.probe)
     }
     fn render(&mut self, ui: &Dashboard) {
+        ui.set_control_busy(self.busy);
         let fa = ui.get_fa();
         let t = |en, fa_text| if fa { fa_text } else { en };
         let live = self.live();
         let page = ui.get_page();
         let pending = !live && self.client.is_some() && self.probe != "observing";
-        let checking = pending && self.client.as_ref().is_some_and(Client::checking);
+        let checking = pending && self.client.as_ref().is_some_and(Connection::checking);
         let view = View {
             fa,
             caps: &self.caps,
@@ -138,8 +162,12 @@ impl Bridge {
             _ => "",
         };
         let note = if pending {
-            if checking {
+            if self.probe == "reattach" {
+                t("Restoring the active session…", "در حال اتصال به نشست فعال…")
+            } else if checking {
                 t("Checking sensors and device profile…", "در حال بررسی حسگرها و پروفایل دستگاه…")
+            } else if matches!(self.client, Some(Connection::Control { .. })) && ui.get_service_status() != "portable" {
+                t("Connecting to Windows service…", "در حال اتصال به سرویس ویندوز…")
             } else {
                 t("Approve the Windows prompt to continue.", "برای ادامه درخواست ویندوز را تأیید کنید.")
             }
@@ -181,8 +209,8 @@ impl Bridge {
             )
         } else if self.can_enable() {
             t(
-                "Enable control to apply changes after Windows approval.",
-                "برای اعمال تغییرات، کنترل را با تأیید ویندوز فعال کنید.",
+                "Enable control to review access and apply settings.",
+                "برای بررسی دسترسی و اعمال تنظیمات، کنترل را فعال کنید.",
             )
         } else {
             t(
@@ -197,6 +225,7 @@ impl Bridge {
             compatibility::populate(ui, &self.device, &self.caps, &self.probe, live);
         }
         ui.set_workspace(WorkspaceData {
+            via_service: live && self.caps["service"] == true,
             profile: current(&self.state).into(),
             fallback: self.state["fallback"] == true,
             lighting: crate::editors::lighting(&self.state, &self.actions),
@@ -226,7 +255,7 @@ impl Bridge {
             },
             live,
             pending,
-            checking,
+            checking: checking || (pending && matches!(self.client, Some(Connection::Control { .. }))),
             observing: self.probe == "observing",
             can_read: self.can_enable() && self.probe != "stream",
             can_enable: self.can_enable(),
@@ -266,10 +295,9 @@ impl Bridge {
             self.automation.temperatures(ui, None);
         }
         self.automation.preview_power(ui);
-        self.reconcile(ui);
         if let Some(client) = &self.client {
             if (self.live() || self.probe == "observing") && !self.sampling {
-                self.sampling = client.send("sample", &Value::Null);
+                self.sampling = client.sample();
             }
         } else {
             let weak = ui.as_weak();
@@ -281,8 +309,17 @@ impl Bridge {
             }
         }
     }
+    fn next_reply(&self) -> Option<Result<Value, String>> {
+        match self.client.as_ref()? {
+            Connection::Sensors(client) => client.replies.try_recv().ok(),
+            Connection::Control { .. } => {
+                let packet = self.inbox.try_recv().ok()?;
+                Some(if let Some(reason) = packet["ended"].as_str() { Err(reason.to_owned()) } else { Ok(packet) })
+            }
+        }
+    }
     fn reply(&mut self, ui: &Dashboard) {
-        if ui.get_workspace().pending && self.client.as_ref().is_some_and(Client::checking) {
+        if ui.get_workspace().pending && self.client.as_ref().is_some_and(Connection::checking) {
             self.render(ui);
         }
         if let Some(packet) = self.monitor.receive() {
@@ -290,11 +327,11 @@ impl Bridge {
                 self.inventory(ui, &packet);
             }
         }
-        while let Some(result) = self.client.as_ref().and_then(|c| c.replies.try_recv().ok()) {
+        while let Some(result) = self.next_reply() {
             let fa = ui.get_fa();
             let mut packet = match result {
                 Err(reason) => {
-                    let lost = self.live();
+                    let lost = self.live() || self.probe == "reattach";
                     ui.set_access(0);
                     self.proposed_mux = None;
                     if lost && matches!(reason.as_str(), "helper-timeout" | "helper-unavailable") {
@@ -340,6 +377,32 @@ impl Bridge {
                 }
                 Ok(p) => p,
             };
+            if packet["charts"].is_array() && self.probe == "reattach" {
+                self.charts.borrow_mut().restore(&packet);
+                self.preview_on_return = packet["preview"] == true;
+                ui.invoke_refresh_chart();
+                continue;
+            }
+            if packet["snapshot"] == true {
+                self.busy = packet["busy"] == true;
+                self.automation.restore(ui, &packet, std::mem::take(&mut self.preview_on_return));
+            }
+            if packet["checking"] == true {
+                if let Some(Connection::Control { checking }) = &mut self.client {
+                    *checking = true;
+                    self.render(ui);
+                }
+                continue;
+            }
+            if packet["applying"] == true || packet["rejected"] == true {
+                self.busy = true;
+                if packet["rejected"] == true {
+                    ui.set_notice(if fa { "ارتباط مشغول است" } else { "Hardware session busy" }.into());
+                }
+                self.render(ui);
+                continue;
+            }
+            self.automation.observe(ui, &packet);
             if packet["samples"].is_array() && std::mem::take(&mut self.discard_sample) {
                 // A command acknowledgement can share this packet. Preserve its state.
                 self.sampling = false;
@@ -401,7 +464,6 @@ impl Bridge {
                 // Curve targets can change every tick. Preserve any unsaved field and plot drafts.
                 next.as_object_mut().unwrap().remove("target");
                 let refresh = first || self.state != next || packet["ok"].is_string() || packet["error"].is_string();
-                self.observe_mode(ui, &next, &packet);
                 self.state = next;
                 if refresh {
                     self.render(ui);
@@ -411,7 +473,6 @@ impl Bridge {
                 self.poll(ui);
             }
         }
-        self.reconcile(ui);
     }
     fn update_games(&mut self, ui: &Dashboard, action: Intent, text: &str) {
         let mut games = self.games.clone();
@@ -462,9 +523,10 @@ fn active(ui: &Dashboard) -> bool {
     ui.window().is_visible() && !ui.get_paused()
 }
 
-pub fn attach(ui: &Dashboard) {
+pub fn attach(ui: &Dashboard, charts: Rc<RefCell<crate::Monitor>>) -> mpsc::SyncSender<Value> {
+    let (sender, inbox) = mpsc::sync_channel(32);
     let device = Device::detect();
-    ui.set_triton_map(device.profile_id() == Some("acer-pt515-51"));
+    ui.set_triton_map(device.triton_controller());
     let info = device.info(true);
     ui.set_device(info["model"].as_str().filter(|s| !s.is_empty()).unwrap_or("Windows").into());
     let inspect = flag("--inspect") || flag("--benchmark") || !flag("--managed");
@@ -473,6 +535,7 @@ pub fn attach(ui: &Dashboard) {
         ui.set_predator(i32::from(flag("--predator-key")));
     }
     let games = if inspect { vec![] } else { load_games(&device).unwrap_or_default() };
+    let returning = !inspect && ui.get_triton_map() && flag("--reattach");
     let bridge = Rc::new(RefCell::new(Bridge {
         automation: automation::Automation::load(&device, inspect),
         device,
@@ -481,10 +544,13 @@ pub fn attach(ui: &Dashboard) {
         sensors: Default::default(),
         checks: Default::default(),
         sensor_status: "observing",
-        client: None,
+        client: returning.then_some(Connection::Control { checking: true }),
+        inbox,
+        charts,
+        preview_on_return: false,
         state: Value::Null,
         caps: Value::Null,
-        probe: String::new(),
+        probe: if returning { "reattach".into() } else { String::new() },
         outcome: String::new(),
         busy: false,
         sampling: false,
@@ -509,6 +575,11 @@ pub fn attach(ui: &Dashboard) {
     ui.on_receive(move || {
         if let Some(ui) = weak.upgrade() {
             state.borrow_mut().reply(&ui);
+            // A hide during verification or a pending command becomes a
+            // full park only after the helper has confirmed the result.
+            if ui.get_paused() && !ui.window().is_visible() && ui.get_workspace().live && !crate::keep_renderer(&ui) {
+                ui.invoke_to_tray();
+            }
         }
     });
     let weak = ui.as_weak();
@@ -535,11 +606,7 @@ pub fn attach(ui: &Dashboard) {
                 b.render(&ui);
             }
             b.discard_sample = b.sampling;
-            if let Some(client) = &b.client {
-                if b.live() {
-                    let _ = client.send("power", &json!(true));
-                }
-            } else {
+            if b.client.is_none() {
                 b.monitor.reset();
             }
             b.poll(&ui);
@@ -591,6 +658,9 @@ pub fn attach(ui: &Dashboard) {
     });
     access::bind(ui, &bridge);
     automation::bind(ui, &bridge);
+    ui.on_hold_control(|hold| {
+        let _ = crate::session::request("hold", &Value::Bool(hold));
+    });
     let weak = ui.as_weak();
     ui.on_choose(move |row, n, text| {
         if let Some(ui) = weak.upgrade().filter(active) {
@@ -642,8 +712,10 @@ pub fn attach(ui: &Dashboard) {
                     if action == Intent::Remember {
                         ui.set_remember(n == 1);
                         crate::desktop::save(&ui);
-                    } else if let Some(value) = crate::login::registration(Some(n == 1)) {
-                        ui.set_login(i32::from(value));
+                    } else if n == 1 && ui.get_login() >= 2 {
+                        ui.invoke_manage_service();
+                    } else if let Some(value) = crate::login::registration(Some(i32::from(n == 1))) {
+                        ui.set_login(value);
                     } else {
                         save_error(&ui);
                     }
@@ -668,4 +740,5 @@ pub fn attach(ui: &Dashboard) {
             }
         }
     });
+    sender
 }

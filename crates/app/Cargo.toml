@@ -19,6 +19,7 @@ all = "warn"
 glow = "0.18"
 svgtypes = "0.16"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+rimepilot-control.workspace = true
 rimepilot-hardware.workspace = true
 rimepilot-gaming.workspace = true
 rimepilot-monitoring.workspace = true

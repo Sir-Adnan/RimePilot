@@ -1,10 +1,14 @@
 # Safe Recovery
 
-RimePilot starts in monitoring mode. Only **Enable control** can request a writable session on the verified Acer PT515-51. Monitoring, **Read sensors**, inspection and benchmark launches never run recovery or restore settings.
+Normal launches start in monitoring. On the verified Acer PT515-51, manual **Enable full control** can recover an interrupted session. [Opt-in automatic control](windows-service.md#at-windows-sign-in) skips activation while recovery is pending. Monitoring, **Read sensors**, inspection and benchmark launches never run recovery or restore settings.
+
+The [Windows service](windows-service.md) uses the same controller and journal. Stopping the service, losing the tray host or switching away from the approved console closes the session. A forced termination may interrupt cleanup. Check fan and power state before retrying.
 
 ## Ending a session
 
 In Slint choose **End control** in Overview or the device panel and confirm. This keeps the dashboard open. Tray **Exit** also ends control. Hiding or minimizing the window keeps the helper and any active curve running.
+
+In the development build, intentional parking can close the dashboard process while the host maintains control. A crash or broken dashboard pipe outside that handoff ends control. If the helper disconnects while parked, check the tray status and reopen the dashboard for the reason. A lost connection alone cannot confirm fan or power settings.
 
 | Last confirmed selection | What the helper tries to do when control ends |
 | --- | --- |
@@ -22,7 +26,7 @@ Profile transitions check the expected mode of the CPU fan and both GPU fans ind
 
 - **Sensor interruption** during Balanced or Eco switches both groups to Auto. Two consecutive valid CPU and GPU temperature samples are required to restart the curve. Readings come from the device adapter. The Windows GPU display fallback never drives cooling.
 - **Connection lost** means the dashboard has no confirmation of the hardware state. Check temperatures, fan behavior and the Windows power plan. A surviving helper attempts cleanup on pipe loss, a failed response or 15 missed one-second checks.
-- **Interrupted session cleaned up** means an approved connection ran pending cleanup only. Check the readings and choose **Enable control** again when ready to apply preferences.
+- **Interrupted session cleaned up** means an approved connection ran pending cleanup only. Check the readings and choose **Enable full control** again when ready to apply preferences.
 - **Recovery incomplete** means at least one operation or its record could not be confirmed. Check the device before another attempt. The helper retains outstanding work for the next approved connection. Avoid running multiple fan utilities together.
 - **Fan layout changed** suspends firmware writes. Recheck the device and sensor layout before trying again. An inaccessible or invalid recovery record blocks control.
 
