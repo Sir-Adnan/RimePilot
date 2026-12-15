@@ -100,7 +100,7 @@ fn capability_masks_limit_which_controls_are_exposed() {
     assert!(!actions(1).contains(&Intent::Send("fan", json!([0, "auto"]))));
     assert!(actions(1).contains(&Intent::Field("pct", json!(1))));
     assert!(!actions(2).contains(&Intent::Send("mode", json!("turbo"))));
-    assert!(actions(2).contains(&Intent::Send("mode", json!("eco"))));
+    assert!(!actions(2).contains(&Intent::Send("mode", json!("eco"))));
     for z in 0..4 {
         assert_eq!(actions(3).contains(&Intent::Field("zone", json!(z))), z == 0 || z == 2);
     }

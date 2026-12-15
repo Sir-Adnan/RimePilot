@@ -60,15 +60,26 @@ pub fn running_game(names: &[String], current: Option<usize>) -> windows::core::
     Ok(best.map(|(_, _, i)| i))
 }
 
+// One scratch buffer per snapshot. Each UTF-16 code unit takes at most
+// three UTF-8 bytes, including pairs that take four bytes together.
+fn decode_name<'a>(wide: &[u16], scratch: &'a mut [u8]) -> Option<&'a str> {
+    let mut end = 0;
+    for ch in char::decode_utf16(wide.iter().copied().take_while(|&c| c != 0)) {
+        let ch = ch.ok()?;
+        end += ch.encode_utf8(scratch.get_mut(end..end + ch.len_utf8())?).len();
+    }
+    std::str::from_utf8(&scratch[..end]).ok()
+}
+
 fn scan(mut visit: impl FnMut(u32, &str)) -> windows::core::Result<()> {
     unsafe {
         let snapshot = Owned::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?);
         let mut entry = PROCESSENTRY32W { dwSize: size_u32::<PROCESSENTRY32W>(), ..Default::default() };
         Process32FirstW(*snapshot, &raw mut entry)?;
+        let mut scratch = [0; 260 * 3];
         loop {
-            let end = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
-            if let Ok(name) = String::from_utf16(&entry.szExeFile[..end]) {
-                visit(entry.th32ProcessID, &name);
+            if let Some(name) = decode_name(&entry.szExeFile, &mut scratch) {
+                visit(entry.th32ProcessID, name);
             }
             if let Err(e) = Process32NextW(*snapshot, &raw mut entry) {
                 if e.code() != ERROR_NO_MORE_FILES.to_hresult() {
@@ -84,6 +95,16 @@ fn scan(mut visit: impl FnMut(u32, &str)) -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snapshot_names_reuse_storage_without_truncating_or_aliasing() {
+        let mut scratch = [0; 780];
+        for name in ["بازی 🎮.exe", "A.exe", &"界".repeat(260)] {
+            let wide: Vec<_> = name.encode_utf16().chain([0, 0xd800]).collect();
+            assert_eq!(decode_name(&wide, &mut scratch), Some(name));
+        }
+        assert!(decode_name(&[65, 0xd800, 0], &mut scratch).is_none());
+        assert!(decode_name(&[0xffff], &mut scratch[..2]).is_none());
+    }
     #[test]
     fn utility_hints_use_exact_case_insensitive_names() {
         assert_eq!(utility("PSSVC.EXE"), Some("PredatorSense"));

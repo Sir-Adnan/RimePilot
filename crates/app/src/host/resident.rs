@@ -5,6 +5,7 @@ use crate::{
     session,
     tray::{Mailbox, STATUS},
 };
+use rimepilot_hardware::profiles::Decision;
 use serde_json::{json, Value};
 use std::sync::{mpsc::SyncSender, Arc, Mutex};
 
@@ -17,6 +18,8 @@ pub(super) enum Status {
     Starting,
     Skipped,
     Profile(&'static str),
+    Pilot(Decision),
+    Cooling,
     Fallback,
     Lost,
 }
@@ -25,6 +28,12 @@ impl Status {
     fn from_state(state: &Value) -> Self {
         if state["fallback"] == true {
             return Self::Fallback;
+        }
+        if state["afterGame"] == true && state["reason"] == "standby" {
+            return Self::Cooling;
+        }
+        if let Some(decision) = state["reason"].as_str().and_then(Decision::parse) {
+            return Self::Pilot(decision);
         }
         Self::Profile(match crate::pages::current(state) {
             "auto" => "Auto",
@@ -37,6 +46,9 @@ impl Status {
 
     pub fn label(self, fa: bool) -> &'static str {
         match (self, fa) {
+            (Self::Cooling, true) => "اتوپایلوت · خنک‌سازی پس از بازی",
+            (Self::Cooling, false) => "AutoPilot · Post-game cooling",
+            (Self::Pilot(decision), _) => pilot_label(decision, fa),
             (Self::Idle, _) => "",
             (Self::Starting, true) => "در حال بررسی کنترل خودکار",
             (Self::Starting, false) => "Checking automatic control",
@@ -46,17 +58,36 @@ impl Status {
             (Self::Lost, false) => "Control stopped · Check device",
             (Self::Fallback, true) => "فن خودکار · در انتظار دمای پایدار",
             (Self::Fallback, false) => "Fans on Auto · Waiting for stable readings",
-            (Self::Profile("Auto"), true) => "کنترل فعال · خودکار",
+            (Self::Profile("Auto"), true) => "کنترل فعال · پیش‌فرض",
             (Self::Profile("Eco"), true) => "کنترل فعال · اقتصادی",
             (Self::Profile("Balanced"), true) => "کنترل فعال · متعادل",
             (Self::Profile("Turbo"), true) => "کنترل فعال · توربو",
             (Self::Profile(_), true) => "کنترل فعال · دستی",
-            (Self::Profile("Auto"), false) => "Control active · Auto",
+            (Self::Profile("Auto"), false) => "Control active · Default",
             (Self::Profile("Eco"), false) => "Control active · Eco",
             (Self::Profile("Balanced"), false) => "Control active · Balanced",
             (Self::Profile("Turbo"), false) => "Control active · Turbo",
             (Self::Profile(_), false) => "Control active · Manual",
         }
+    }
+}
+
+fn pilot_label(decision: Decision, fa: bool) -> &'static str {
+    let (en, persian) = match decision {
+        Decision::Reserve => ("AutoPilot · Eco · Charge falling on AC", "اتوپایلوت · اقتصادی · افت شارژ با برق"),
+        Decision::Light => ("AutoPilot · Eco · Light load", "اتوپایلوت · اقتصادی · بار سبک"),
+        Decision::Workload => ("AutoPilot · Balanced · Sustained load", "اتوپایلوت · متعادل · بار مداوم"),
+        Decision::Thermal => ("AutoPilot · Eco · Thermal guard", "اتوپایلوت · اقتصادی · کنترل دما"),
+        Decision::Power => ("AutoPilot · Eco · Power limit", "اتوپایلوت · اقتصادی · محدودیت برق"),
+        Decision::Reconnecting => ("AutoPilot · Eco · Checking AC", "اتوپایلوت · اقتصادی · بررسی برق"),
+        Decision::Game => ("AutoPilot · Balanced · Game rule", "اتوپایلوت · متعادل · قانون بازی"),
+        Decision::Economy => ("AutoPilot · Eco · Game rule", "اتوپایلوت · اقتصادی · قانون بازی"),
+        Decision::Standby => ("AutoPilot · Base profile", "اتوپایلوت · پروفایل اصلی"),
+    };
+    if fa {
+        persian
+    } else {
+        en
     }
 }
 
@@ -192,7 +223,7 @@ impl Resident {
     pub fn menu(&self, parked: bool, mail: Mailbox) -> crate::tray::Summary {
         use crate::tray::Summary;
         let status = self.status();
-        if !matches!(status, Status::Profile(_) | Status::Fallback) {
+        if !matches!(status, Status::Profile(_) | Status::Pilot(_) | Status::Cooling | Status::Fallback) {
             return Summary::default();
         }
         if !parked {
@@ -210,14 +241,21 @@ impl Resident {
             Status::Profile("Auto") => Some(0),
             Status::Profile("Eco") => Some(1),
             Status::Profile("Balanced") => Some(2),
-            Status::Profile(_) | Status::Fallback => None,
+            Status::Profile(_) | Status::Pilot(_) | Status::Cooling | Status::Fallback => None,
             _ => return Summary::default(),
         };
         Summary { pending, selected, ..Default::default() }
     }
 
     pub fn park(&self, data: Value) -> bool {
-        self.route.lock().is_ok_and(|mut r| r.park(data))
+        self.route.lock().is_ok_and(|mut route| {
+            if !route.park(data) {
+                return false;
+            }
+            // Order this hint before a subsequent bind queues its snapshot.
+            self.endpoint.park_renderer();
+            true
+        })
     }
 
     pub fn reattach(&self, pipe: Pipe) -> bool {
@@ -278,6 +316,20 @@ mod tests {
         let (pipe, rx) = sync_channel(1);
         assert!(skipped.bind(pipe));
         assert_eq!(frame(&rx)["ended"], "startup-skipped");
+    }
+
+    #[test]
+    fn confirmed_pilot_reason_reaches_tray_without_masking_fan_fallback() {
+        let mut r = live();
+        assert!(r.deliver(json!({"state":{"mode":"eco","reason":"thermal"}})));
+        assert_eq!(r.status.label(false), "AutoPilot · Eco · Thermal guard");
+        assert!(r.status.label(true).contains("دما"));
+        assert!(r.deliver(json!({"state":{"mode":"eco","reason":"thermal","fallback":true}})));
+        assert_eq!(r.status, Status::Fallback);
+        assert!(r.deliver(json!({"state":{"mode":"eco","reason":"standby","afterGame":true}})));
+        assert_eq!(r.status, Status::Cooling);
+        assert!(r.deliver(json!({"state":{"mode":"eco","reason":null}})));
+        assert_eq!(r.status, Status::Profile("Eco"));
     }
 
     #[test]

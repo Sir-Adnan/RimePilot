@@ -1,7 +1,7 @@
 # PowerShell 7. A renderer throughput check, separate from idle consumption.
 param(
     [switch]$CpuWave, [switch]$RequireGpuWave, [switch]$Natural,
-    [switch]$Sweep, [switch]$Replay, [switch]$Skia,
+    [switch]$Sweep, [switch]$Replay, [switch]$Skia, [switch]$Fans,
     [ValidateSet('All','Profiles','Thermals','Metrics','Banner','Battery','Charts')][string]$SweepRegion = 'All',
     [ValidateRange(5,60)][int]$Seconds = 10,
     [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildFolder = 'native'
@@ -19,6 +19,12 @@ $start.RedirectStandardError = $true
 $start.Arguments = '--dashboard --managed --benchmark --inspect --theme=6 --smooth --tray-ready'
 if ($RequireGpuWave -and ($Skia -or $CpuWave)) {throw 'Use -RequireGpuWave with the default renderer.'}
 if ($CpuWave) { $start.Arguments += ' --cpu-wave' }
+if ($Fans) {
+    if (!$Natural -or !$RequireGpuWave -or $Sweep -or $Replay) {
+        throw 'Use -Fans with -Natural -RequireGpuWave and no replay or sweep.'
+    }
+    $start.Arguments += ' --fan-probe'
+}
 if ($Replay) {
     if ($Skia -or $Sweep) {throw 'Use -Replay on OpenGL without -Sweep.'}
     $start.Arguments += ' --motion-replay'
@@ -48,7 +54,11 @@ try {
     }
     if ($app.HasExited -or $app.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Renderer unavailable' }
     # Allow one extra second for the first paint and partial sample.
-    if ($Sweep) {
+    $usage = $null
+    if ($Fans) {
+        $usage = Measure-RimeInterval $app $Seconds
+        if ($usage.PowerSources.Count -ne 1) {throw 'Power changed during fan probe.'}
+    } elseif ($Sweep) {
         # Target this test window only. No global pointer movement or clicks.
         $hwnd = $app.MainWindowHandle
         $owner = [uint32]0
@@ -104,6 +114,7 @@ public static class RimeSweepTimer {
     if (!$app.WaitForExit(10000) -or $app.ExitCode) { throw 'Renderer failed to exit normally' }
     $null = $output.GetAwaiter().GetResult()
     $lines = $log.GetAwaiter().GetResult()
+    if ($Fans -and $lines -notmatch 'fans: simulated RPM') {throw 'Missing simulated fan readings.'}
     if ($Replay -and $lines -notmatch 'replay: profiles and chart') {throw "Missing profile or chart response. $lines"}
     $gpuWave = $lines -match 'wave: GL' -and $lines -notmatch 'Wave fallback:'
     $draws = if ($lines -match 'wave: GL (\d+)') { [int]$Matches[1] } else { 0 }
@@ -125,6 +136,8 @@ public static class RimeSweepTimer {
         Renderer=if ($Skia) {'Skia'} else {'FemtoVG'}
         Wave=if ($gpuWave) {'GL'} elseif ($CpuWave -or $Skia -or $lines -match 'Wave fallback:') {'CPU'} else {'Unverified'}
         GpuWaveDraws=$draws
+        FanProbe=[bool]$Fans
+        Resources=$usage
         Sweep=[bool]$Sweep
         SweepRegion=if ($Sweep) {$SweepRegion}
         Replay=[bool]$Replay

@@ -2,6 +2,7 @@ import { Presets } from "presets.slint";
 import { Studio } from "../themes/style.slint";
 import { Play, PlayPanel } from "play.slint";
 import { GamePanel } from "gaming.slint";
+import { Heat } from "../components/instruments.slint";
 import { LightingStudio } from "colors.slint";
 import { FanPlot, Lighting } from "../components/editors.slint";
 import { Motion, Spotlight, Ink, Label, Panel, Action, Symbol } from "../components/components.slint";
@@ -13,6 +14,8 @@ export struct Entry {
     curve: string, editable: bool, field: string, tinted: bool, enabled: bool,
 }
 export struct WorkspaceData {
+    smart-cooling: bool,
+    independent-cooling: bool,
     via-service: bool, observing: bool, can-read: bool, profile: string, fallback: bool, lighting: Lighting, entries: [Entry], heading: string, note: string, provider: string, bios: string,
     probe: string, live: bool, pending: bool, checking: bool, can-enable: bool, retry: bool, busy: bool,
 }
@@ -134,6 +137,8 @@ component Control inherits Rectangle {
 }
 
 export component Workspace inherits Rectangle {
+    callback cooling();
+    callback overview();
     in property <float> entering;
     in property <int> page;
     private property <bool> studio;
@@ -142,10 +147,12 @@ export component Workspace inherits Rectangle {
     in property <string> device;
     in property <WorkspaceData> data;
     in property <[string]> sensors;
+    in property <Heat> heat;
     in property <string> notice;
     callback choose(int, int, string);
     in property <DeviceSummary> support;
     in-out property <int> support-tab;
+    in property <int> ac: -1;
     in property <[string]> windows-readings;
     in property <bool> show-windows;
     private property <bool> windows-only: show-windows;
@@ -331,6 +338,15 @@ export component Workspace inherits Rectangle {
                 }
                 if root.page == 2 && Play.open: PlayPanel { fa: root.fa; }
                 if root.page == 2 && !Play.open: GamePanel {
+                    heat: root.heat;
+                    ac:root.ac;
+                    cpu:root.windows-readings[0]; ram:root.windows-readings[1];
+                    charge: root.windows-readings[3]; source-label:root.windows-readings[4];
+                    cooling => {root.cooling();}
+                    smart-cooling:root.data.smart-cooling;
+                    independent:root.data.independent-cooling;
+                    fallback:root.data.fallback;
+                    overview => {root.overview();}
                     fa: root.fa; live: root.data.live; busy: root.data.busy; profile: root.data.profile;
                 }
                 if root.page == 3: LightingStudio {

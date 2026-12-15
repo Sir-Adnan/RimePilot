@@ -1,6 +1,8 @@
 //! All mutations, power checks, hardware events and curve deadlines live here.
 //! The pipe thread cannot block the cooling loop, even if the client stops reading.
 use super::{
+    cooling::{Cooldown, FanChecks},
+    idle_light::IdleLight,
     pipe,
     recovery::{self, Recovery, ECO, EVENTS, FANS, TURBO},
     Startup,
@@ -9,7 +11,7 @@ use crate::{
     controller::{Backend, Capabilities, Controller, Error, TurboButton},
     device::acer::{apply, capabilities, compatible, readings, state},
     eco_limits::WindowsEcoLimiter,
-    profiles::{valid_threshold, Decision, Policy, Target},
+    profiles::{valid_threshold, Decision, Graphics, Policy, Priority, Target},
     protocol::{decode_event, GpuMode, HwEvent},
     settings,
     system::{power_status, remember_pending_gpu_mode},
@@ -56,13 +58,27 @@ struct Game {
 }
 
 impl Game {
-    fn parse(arg: &Value) -> Option<(Target, u8)> {
+    fn parse(arg: &Value) -> Option<(Target, u8, Priority)> {
         if let Some(name) = arg.as_str() {
-            return Some((Target::parse(name)?, 0));
+            return Some((Target::parse(name)?, 0, Priority::Normal));
         }
-        let [mode, limit] = arg.as_array()?.as_slice() else { return None };
+        let (mode, limit, priority) = match arg.as_array()?.as_slice() {
+            [mode, limit] => (mode, limit, Priority::Normal),
+            [mode, limit, value] if mode == "adaptive" => {
+                let priority = Priority::parse(value.as_u64()?)?;
+                if priority == Priority::Normal {
+                    return None;
+                }
+                (mode, limit, priority)
+            }
+            _ => return None,
+        };
         let limit = u8::try_from(limit.as_u64()?).ok()?;
-        (mode == "balanced" && limit != 0 && valid_threshold(limit)).then_some((Target::Balanced, limit))
+        let target = Target::parse(mode.as_str()?)?;
+        (matches!(target, Target::Balanced | Target::Adaptive)
+            && (limit != 0 || priority != Priority::Normal)
+            && valid_threshold(limit))
+        .then_some((target, limit, priority))
     }
     fn decision(self) -> Decision {
         self.policy.decision(self.requested)
@@ -73,6 +89,11 @@ struct Session<B: Backend> {
     ctl: Controller<B>,
     recovery: Recovery,
     game: Option<Game>,
+    cooldown: Option<Cooldown>,
+    fan_checks: FanChecks,
+    load: rimepilot_load::Sampler,
+    graphics: Option<(Instant, Graphics)>,
+    light: IdleLight,
     save_settings: fn(&settings::Settings) -> io::Result<()>,
     saved: bool,
     // Preserve a previously saved effect across non-lighting edits after Auto.
@@ -99,6 +120,11 @@ impl<B: Backend> Session<B> {
             ctl,
             recovery,
             game: None,
+            cooldown: None,
+            fan_checks: FanChecks::default(),
+            load: rimepilot_load::Sampler::default(),
+            graphics: None,
+            light: IdleLight::default(),
             save_settings: settings::save,
             saved: false,
             saved_lighting: None,
@@ -111,6 +137,7 @@ impl<B: Backend> Session<B> {
 
     fn end(&mut self, reason: &'static str) {
         if self.ended.is_none() {
+            self.light.release(&self.ctl);
             self.ended = Some(if self.recovery.release(&mut self.ctl) { reason } else { "recovery-pending" });
         }
     }
@@ -339,6 +366,9 @@ impl<B: Backend> Session<B> {
                 return;
             }
         }
+        if resumed || ac || pct.is_none() || self.light.expired(now) {
+            self.release_light();
+        }
         let turbo = self.ctl.settings.turbo;
         match self.ctl.on_power(ac, pct) {
             Ok(Some(note)) => self.status = Some(note.into()),
@@ -357,20 +387,32 @@ impl<B: Backend> Session<B> {
                 self.status = Some("Could not save changes".into());
             }
         }
+        if resumed {
+            self.graphics = None;
+            self.fan_checks = FanChecks::default();
+            self.finish_cooldown();
+            if self.ended.is_some() {
+                return;
+            }
+        }
         if let Some(game) = &mut self.game {
             let before = game.decision();
             if resumed {
                 game.policy.interrupt();
+                self.load = rimepilot_load::Sampler::default();
             }
-            game.policy.power(self.ctl.power.allowed(), now);
+            game.policy.observe_power(self.ctl.power.allowed(), pct, game.requested == Target::Adaptive, now);
             if before != game.decision() {
                 self.apply_game();
             }
         }
         if resumed && self.ended.is_none() {
+            self.changed = true;
             if self.saved {
                 self.restore();
-            } else if self.game.is_none() && self.ctl.active_curve().is_some() {
+            } else if self.ctl.active_curve().is_some() {
+                // Sign-in and first-run sessions can own a temporary AutoPilot
+                // curve without saved settings. Discard all pre-sleep samples.
                 self.apply_startup();
             }
             if self.ended.is_none() {
@@ -388,37 +430,120 @@ impl<B: Backend> Session<B> {
             return;
         }
         let was_auto = self.ctl.curve_fell_back_to_auto;
-        match self.ctl.curve_tick() {
-            Ok(Some(_)) => {
+        let signal = self.ctl.sample.signal();
+        match self.ctl.tick_fans(now) {
+            Ok(true) => {
                 self.changed = true;
                 if was_auto != self.ctl.curve_fell_back_to_auto {
                     self.verify_fans();
                 }
             }
             Err(_) => self.end("recovery-stopped"),
-            Ok(None) => {}
+            Ok(false) => {}
         }
-        if self.ended.is_none() {
-            if let Some(game) = self.game.as_mut().filter(|g| g.limit != 0) {
-                let before = game.decision();
-                game.policy.temperatures(game.limit, self.ctl.sample.pair, now);
-                if before != game.decision() {
-                    self.apply_game();
-                }
+        if self.ended.is_some() {
+            return;
+        }
+        self.changed |= signal != self.ctl.sample.signal();
+        if self.fan_checks.stalled(&self.ctl, now) {
+            self.end("fan-rpm");
+            return;
+        }
+        if self.cooldown.as_mut().is_some_and(|c| c.finished(now, self.ctl.sample.pair)) {
+            self.finish_cooldown();
+            if self.ended.is_some() {
+                return;
             }
+        }
+        let Some(game) = self.game else { return };
+        if game.requested == Target::Adaptive && self.ctl.power.allowed() {
+            let load = self.load.read();
+            self.evaluate(
+                now,
+                self.ctl.adaptive_pair(),
+                load.cpu.unwrap_or(-1),
+                load.ram.and_then(|v| i32::try_from(v).ok()).unwrap_or(-1),
+            );
+        } else if game.limit != 0 {
+            self.evaluate(now, self.ctl.sample.pair, -1, -1);
+        }
+    }
+
+    fn evaluate(&mut self, now: Instant, pair: Option<[u16; 2]>, cpu: i32, ram: i32) {
+        let Some(game) = self.game.as_mut() else { return };
+        let before = game.decision();
+        game.policy.temperatures(game.limit, pair, now);
+        if game.requested == Target::Adaptive {
+            let gpu = self.graphics.filter(|(at, _)| now.saturating_duration_since(*at) <= Duration::from_secs(5));
+            game.policy.workload(cpu, ram, pair, gpu.map(|(_, value)| value), now);
+        }
+        if before != game.decision() {
+            self.apply_game();
+        }
+    }
+
+    fn release_light(&mut self) {
+        let prior = self.light.status();
+        self.light.release(&self.ctl);
+        self.changed |= prior != self.light.status();
+    }
+
+    fn light_hint(&mut self, enable: bool, power: (Option<bool>, Option<u8>), now: Instant) {
+        if enable
+            && matches!(power, (Some(false), Some(0..=100)))
+            && self.ctl.caps.kb_timeout
+            && self.game.is_some_and(|g| g.requested == Target::Adaptive)
+        {
+            let prior = self.light.status();
+            self.light.renew(&self.ctl, now);
+            self.changed |= prior != self.light.status();
+        } else {
+            self.release_light();
         }
     }
 
     fn disarm_game(&mut self) {
+        self.release_light();
+        self.light = IdleLight::default();
         self.game = None;
-        self.ctl.thermal_eco = false;
+        self.graphics = None;
+        self.cooldown = None;
+        self.fan_checks = FanChecks::default();
+        self.ctl.sample.trends = Default::default();
+        self.ctl.independent_cooling = false;
+    }
+
+    fn release_game(&mut self) {
+        if let Some(game) = self.game {
+            self.disarm_game();
+            self.switch_game(game.previous);
+            self.changed = true;
+        }
+    }
+
+    fn finish_cooldown(&mut self) {
+        if self.cooldown.take().is_some() {
+            if self.game.is_some_and(|game| game.requested == Target::Standby) {
+                self.release_game();
+            } else {
+                self.apply_game();
+            }
+        }
     }
 
     fn apply_game(&mut self) {
         let Some(game) = self.game else { return };
         let decision = game.decision();
-        self.ctl.thermal_eco = decision == Decision::Thermal;
-        self.switch_game(decision.mode().unwrap_or(game.previous));
+        self.ctl.independent_cooling = true;
+        // Hold the curve during a hot exit. Power loss and thermal limits
+        // still take precedence, and a manual choice always cancels the tail.
+        if self.cooldown.is_none() || decision != Decision::Standby {
+            self.switch_game(decision.mode().unwrap_or(game.previous));
+        }
+        if self.ctl.active_curve().is_none() {
+            self.ctl.sample.trends = Default::default();
+            self.fan_checks = FanChecks::default();
+        }
         self.changed = true;
     }
 
@@ -443,13 +568,21 @@ impl<B: Backend> Session<B> {
     }
 
     fn game_profile(&mut self, arg: &Value, out: &mut Value) {
+        let leaving = self.game.is_some_and(|g| matches!(g.requested, Target::Eco | Target::Balanced));
         if arg.is_null() {
-            if let Some(game) = self.game {
-                self.disarm_game();
-                self.switch_game(game.previous);
+            self.release_game();
+        } else if arg == "after-game" && leaving {
+            self.cooldown = Cooldown::begin(&self.ctl, Instant::now());
+            if self.cooldown.is_none() {
+                self.release_game();
+            } else if let Some(game) = self.game.as_mut() {
+                game.requested = Target::Standby;
+                game.limit = 0;
+                game.policy.clear_heat();
+                self.apply_game();
             }
         } else {
-            let Some((requested, limit)) = Game::parse(arg) else {
+            let Some((requested, limit, priority)) = Game::parse(arg) else {
                 out["error"] = json!("Invalid game profile");
                 return;
             };
@@ -466,10 +599,20 @@ impl<B: Backend> Session<B> {
                 "manual"
             };
             let mut policy = self.game.map(|g| g.policy).unwrap_or_default();
+            if self.game.is_none_or(|g| g.requested != requested) {
+                self.release_light();
+                self.graphics = None;
+                self.load = rimepilot_load::Sampler::default();
+                policy.reset_load();
+            }
             if self.game.is_some_and(|g| g.limit != limit) {
                 policy.clear_heat();
             }
-            policy.power(self.ctl.power.allowed(), Instant::now());
+            let now = Instant::now();
+            self.cooldown =
+                if requested == Target::Adaptive && leaving { Cooldown::begin(&self.ctl, now) } else { None };
+            policy.set_priority(priority);
+            policy.power(self.ctl.power.allowed(), now);
             self.game = Some(Game { previous: self.game.map_or(previous, |g| g.previous), requested, limit, policy });
             self.apply_game();
         }
@@ -477,6 +620,9 @@ impl<B: Backend> Session<B> {
     }
 
     fn edit(&mut self, key: &str, arg: &Value, out: &mut Value) {
+        if key == "timeout" && self.game.is_some() {
+            self.light.pause(&self.ctl);
+        }
         let flags = match key {
             "mode" if arg == "eco" => FANS | ECO,
             "mode" if arg == "turbo" => FANS | TURBO,
@@ -541,6 +687,9 @@ impl<B: Backend> Session<B> {
         match key {
             "start" => {
                 let mut caps = capabilities(&self.ctl);
+                caps["graphics"] = json!(true);
+                caps["priority"] = json!(true);
+                caps["idleLight"] = json!(self.ctl.caps.kb_timeout);
                 caps["turbo"] = json!(self.turbo_available());
                 caps["watch"] = json!(self.turbo_available());
                 out["caps"] = caps;
@@ -562,6 +711,18 @@ impl<B: Backend> Session<B> {
                 }
             }
             "power" => self.power(arg == true, power_status()),
+            "idleLight" if arg.is_boolean() => {
+                self.light_hint(arg == true, crate::system::reported_power(), Instant::now());
+                if !self.changed {
+                    return Value::Null;
+                }
+            }
+            "graphics" => {
+                if self.game.is_some_and(|g| g.requested == Target::Adaptive) {
+                    self.graphics = Graphics::parse(arg).map(|value| (Instant::now(), value));
+                }
+                return Value::Null;
+            }
             "game" => self.game_profile(arg, &mut out),
             "smart" if arg.is_boolean() && compatible(&self.ctl.caps) => {
                 self.ctl.smart_cooling = arg == true;
@@ -576,10 +737,18 @@ impl<B: Backend> Session<B> {
         self.changed = false;
         out["status"] = json!(self.status.take());
         out["state"] = state(&self.ctl);
-        out["state"]["game"] = json!(self.game.map(|g| g.requested.name()));
+        let tail_only = self.cooldown.is_some() && self.game.is_some_and(|g| g.requested == Target::Standby);
+        out["state"]["game"] = json!(self.game.filter(|_| !tail_only).map(|g| g.requested.name()));
+        out["state"]["afterGame"] = json!(self.cooldown.is_some());
+        out["state"]["coolingReason"] = json!(self.ctl.sample.signal());
+        out["state"]["priority"] = json!(self.game.map_or(0, |g| g.policy.priority() as u8));
         out["state"]["guard"] = json!(self.game.map_or(0, |g| g.limit));
         out["state"]["reason"] = json!(self.game.map(|g| g.decision().reason()));
+        out["state"]["independent"] = json!(
+            self.ctl.independent_cooling && self.ctl.active_curve().is_some() && !self.ctl.curve_fell_back_to_auto
+        );
         out["state"]["smart"] = json!(self.ctl.smart_cooling);
+        out["state"]["idleLight"] = json!(self.light.status());
         out["ini"] = json!(settings::serialize(&self.ctl.settings));
         out
     }
@@ -941,6 +1110,7 @@ mod tests {
             json!(["release", null]),
             json!(["game", "balanced"]),
             json!(["smart", true]),
+            json!(["idleLight", true]),
             json!(["fan", [0, "max"]]),
         ] {
             assert!(read_only_reply(&ctl, &request).is_none());

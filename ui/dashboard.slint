@@ -16,7 +16,7 @@ export { Studio, Deck, Look, Shelf }
 import { Personalize } from "pages/personalize.slint";
 import { Play, FrameBar, FrameReport } from "pages/play.slint";
 export { Play, FrameBar, FrameReport }
-export { Gaming, GameRule } from "pages/gaming.slint";
+export { Gaming, GameRule, DecisionRow, SessionStats } from "pages/gaming.slint";
 export { Hsv, Editors, Knot, Curve, Lighting } from "components/editors.slint";
 import { ServiceSheet } from "pages/service.slint";
 import { AccessSheet } from "pages/access.slint";
@@ -85,6 +85,9 @@ export component Dashboard inherits Window {
     in property <BatteryStats> stats;
     in property <[BatteryPoint]> daily;
     in property <[BatteryPoint]> levels;
+    in property <[BatteryPoint]> watts;
+    in property <bool> desk-hint;
+    in-out property <int> battery-chart;
     in property <bool> storage-error;
     in property <int> battery-epoch;
     in property <bool> candidate;
@@ -102,7 +105,7 @@ export component Dashboard inherits Window {
     callback reset-battery();
     callback battery-tick();
     changed care-open => {
-        if care-open {root.battery-tick(); root.read-health();}
+        if care-open {root.battery-chart=0; root.battery-tick(); root.read-health();}
         else {root.cancel-limit(); keys.focus();}
     }
     in property <bool> health-busy;
@@ -119,6 +122,8 @@ export component Dashboard inherits Window {
     callback retry();
     callback palette(int);
     in property <Heat> heat;
+    // Renderer benchmark only. Keep fixtures out of telemetry and control.
+    in property <bool> fan-probe;
     callback display-gpu(int);
     callback record-heat();
     callback receive();
@@ -305,11 +310,14 @@ export component Dashboard inherits Window {
         choose(i) => {root.choose(i,0,"");}
     }
     if !root.quick && root.page > 0: Workspace {
+        cooling => {root.navigate(1);}
+        overview => {root.navigate(0);}
         x: root.pad; y: 68px; height: parent.height - 102px; width: root.space;
         entering: root.entering;
         page: root.page; fa: root.fa; data: root.workspace; device: root.device;
-        sensors: root.sensors; notice: root.notice;
+        sensors: root.sensors; notice: root.notice; heat:root.heat;
         support: root.support; support-tab <=> root.support-tab;
+        ac:root.data.ac;
         windows-readings: [Ink.reading(root.data.cpu,false),Ink.reading(root.data.ram,false),
             Ink.reading(root.heat.gpu,true),Ink.reading(root.data.battery,false),
             root.data.ac==1 ? (root.fa ? "برق" : "AC") : root.data.ac==0 ? (root.fa ? "باتری" : "Battery") : "—"];
@@ -362,6 +370,8 @@ export component Dashboard inherits Window {
         // Translate on entry without allocating a window-sized opacity layer.
         y: 7px * root.entering + 10px * root.arrival;
         Profiles {
+            rules => {Play.open=false; root.navigate(2);}
+            cooling => {root.navigate(1);}
             y: root.snap(65px); height: root.hero; paused: root.covered || root.game-covered;
             data: root.workspace; fa: root.fa; turbo-ready: root.turbo-ready;
             monitor: root.monitoring-only;
@@ -418,8 +428,11 @@ export component Dashboard inherits Window {
             y: root.top + (10px + i * 6px) * (root.entering + root.arrival); height: root.tiles; fa: root.fa; paused: root.covered || root.game-covered;
             load: root.data.cpu; windows: i==1 && root.heat.windows;
             gpu: i == 1; value: i == 0 ? root.heat.cpu : root.heat.gpu;
-            duty: i == 0 ? root.heat.cpu-duty : root.heat.gpu-duty;
-            rpm: i == 0 ? root.heat.cpu-rpm : root.heat.gpu-rpm;
+            duty: root.fan-probe ? (i==0 ? 41 : 58) : i == 0 ? root.heat.cpu-duty : root.heat.gpu-duty;
+            rpm: root.fan-probe ? (i==0 ? 2460 : 3480) : i == 0 ? root.heat.cpu-rpm : root.heat.gpu-rpm;
+            if root.fan-probe: Label {
+                y: 4px; height: 18px; text: "SIMULATED RPM"; font-size: 10px; color: Ink.rose;
+            }
             open => {root.expanded = true; root.thermal = self.value >= 0 || (i==1 && root.heat.cpu>=0);}
         }
         Rectangle {
@@ -668,6 +681,7 @@ export component Dashboard inherits Window {
         close => {root.show-map=false;}
     }
     if root.care-open && !root.quick: BatteryCare {
+        watts: root.watts; desk-hint: root.desk-hint; chart <=> root.battery-chart;
         fa: root.fa; stats: root.stats; charge: root.data.battery; ac:root.data.ac; power-label:root.power-label; charging: root.data.charging;
         daily: root.daily; levels: root.levels; storage-error: root.storage-error;
         reminder: root.reminder; alert-pending: root.alert-pending; alert-error: root.alert-error;

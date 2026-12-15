@@ -1,13 +1,13 @@
 //! Normal-user battery reports and opt-in, single-purpose charge requests.
+mod energy;
 mod history;
 mod limit;
 use crate::{BatteryStats, Dashboard};
 use rimepilot_hardware::device::Device;
 use slint::{ComponentHandle, Model, ModelRc};
 use std::{
-    cell::RefCell,
     path::PathBuf,
-    rc::Rc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use windows::{
@@ -64,11 +64,20 @@ impl Report {
         }
         result
     }
+    fn full_mwh(&self) -> Option<i32> {
+        self.full.filter(|v| (1..=1_000_000).contains(v))
+    }
+    fn remaining_mwh(&self) -> Option<i32> {
+        self.remaining.filter(|v| (0..=1_000_000).contains(v))
+    }
+    fn rate_mw(&self) -> Option<i32> {
+        self.rate.filter(|v| (-1_000_000..=1_000_000).contains(v))
+    }
     fn stats(&self) -> BatteryStats {
-        let full = self.full.filter(|v| (1..=1_000_000).contains(v));
+        let full = self.full_mwh();
         let design = self.design.filter(|v| (1..=1_000_000).contains(v));
-        let remaining = self.remaining.filter(|v| (0..=1_000_000).contains(v));
-        let rate = self.rate.filter(|v| (-1_000_000..=1_000_000).contains(v));
+        let remaining = self.remaining_mwh();
+        let rate = self.rate_mw();
         let health = full.zip(design).and_then(|(f, d)| estimate(f, d)).unwrap_or(-1);
         let wh = |n: Option<i32>| n.map(|v| format!("{:.1} Wh", v as f64 / 1000.)).unwrap_or_else(|| "—".into()).into();
         BatteryStats {
@@ -79,6 +88,9 @@ impl Report {
             remaining: wh(remaining),
             rate: rate.map(|mw| format!("{:.2} W", mw.abs() as f64 / 1000.)).unwrap_or_else(|| "—".into()).into(),
             direction: rate.map_or(2, i32::signum),
+            minutes: -1,
+            elevated: false,
+            scale: 1000,
         }
     }
 }
@@ -86,6 +98,8 @@ impl Report {
 #[derive(Default)]
 struct State {
     charge: history::Charge,
+    meter: energy::Meter,
+    cached_day: Option<(u64, bool)>,
     source: Option<(i32, bool, bool)>,
     last: Option<Instant>,
     epoch: u64,
@@ -94,6 +108,15 @@ struct State {
 fn publish(ui: &Dashboard, stats: BatteryStats) {
     ui.set_health(stats.health);
     ui.set_stats(stats);
+}
+
+fn clear_report(ui: &Dashboard, state: &mut State) {
+    state.epoch += 1;
+    state.last = None;
+    state.meter.clear();
+    ui.set_battery_epoch(state.epoch as i32);
+    ui.set_watts(ModelRc::default());
+    publish(ui, Report::default().stats());
 }
 
 pub fn attach(ui: &Dashboard, device: &Device, inspect: bool) {
@@ -106,7 +129,9 @@ pub fn attach(ui: &Dashboard, device: &Device, inspect: bool) {
             .map(|p| p.join("RimePilot").join(device.profile_id().unwrap_or("windows")).join("battery-health-v1.json"))
     };
     publish(ui, Report::default().stats());
-    let state = Rc::new(RefCell::new(State::default()));
+    // All state access stays on the UI thread. The worker only transports
+    // the handle back through Slint's Send callback, never locking during I/O.
+    let state = Arc::new(Mutex::new(State::default()));
     let shared = state.clone();
     let weak = ui.as_weak();
     ui.on_read_health(move || {
@@ -114,8 +139,15 @@ pub fn attach(ui: &Dashboard, device: &Device, inspect: bool) {
         if ui.get_health_busy() || ui.get_paused() || ui.get_game_covered() {
             return;
         }
-        let epoch = shared.borrow().epoch;
-        shared.borrow_mut().last = Some(Instant::now());
+        // Timestamp the request so variable Windows report latency cannot
+        // collapse two correctly spaced timer ticks into one chart slot.
+        let at = Instant::now();
+        let (epoch, cached_day) = {
+            let mut s = shared.lock().unwrap();
+            s.last = Some(at);
+            (s.epoch, s.cached_day)
+        };
+        let state = shared.clone();
         ui.set_health_busy(true);
         let path = path.clone();
 
@@ -125,20 +157,40 @@ pub fn attach(ui: &Dashboard, device: &Device, inspect: bool) {
             .spawn(move || {
                 let report = Report::read();
                 let health = report.full.zip(report.design).and_then(|(f, d)| estimate(f, d)).unwrap_or(-1);
-                let (days, saved) = history::health(path.as_deref(), history::minute() / 1440, health);
+                let today = history::minute() / 1440;
+                let cached = cached_day.is_some_and(|(day, valid)| day == today && (valid || health < 0));
+                let history = (!cached).then(|| history::health(path.as_deref(), today, health));
                 let _ = done.upgrade_in_event_loop(move |ui| {
                     ui.set_health_busy(false);
                     if ui.get_battery_epoch() != epoch as i32 {
                         return;
                     }
-                    publish(&ui, report.stats());
-                    ui.set_daily(ModelRc::from(days.as_slice()));
-                    ui.set_storage_error(!saved);
+                    let mut s = state.lock().unwrap();
+                    let mut stats = report.stats();
+                    s.meter.record(at, &report);
+                    if s.source == Some((0, false, true)) {
+                        (stats.minutes, stats.elevated) = s.meter.forecast(at, &report);
+                    }
+                    if ui.get_care_open() {
+                        let (points, scale) = s.meter.plot(at);
+                        stats.scale = scale;
+                        ui.set_watts(ModelRc::from(points.as_slice()));
+                    }
+                    publish(&ui, stats);
+                    if let Some((days, saved)) = history {
+                        if saved {
+                            s.cached_day = Some((today, health >= 0));
+                        }
+                        ui.set_daily(ModelRc::from(days.as_slice()));
+                        ui.set_storage_error(!saved);
+                    }
                 });
             })
             .is_err()
         {
             ui.set_health_busy(false);
+            shared.lock().unwrap().meter.clear();
+            ui.set_watts(ModelRc::default());
             publish(&ui, Report::default().stats());
         }
     });
@@ -147,20 +199,20 @@ pub fn attach(ui: &Dashboard, device: &Device, inspect: bool) {
     ui.on_battery_tick(move || {
         let Some(ui) = weak.upgrade() else { return };
         let sample = ui.get_data();
-        let mut s = shared.borrow_mut();
+        let mut s = shared.lock().unwrap();
         let now = history::minute();
         let changed = s.charge.record(now, sample.battery);
         let source = (sample.ac, sample.charging, sample.battery >= 0);
-        if s.source != Some(source) {
+        let at = Instant::now();
+        ui.set_desk_hint(s.meter.source(at, sample.ac, sample.battery));
+        if s.source != Some(source) || s.last.is_some_and(|last| at.duration_since(last) > Duration::from_secs(150)) {
             s.source = Some(source);
-            s.epoch += 1;
-            ui.set_battery_epoch(s.epoch as i32);
-            s.last = None;
-            publish(&ui, Report::default().stats());
+            clear_report(&ui, &mut s);
         }
         let open = ui.get_care_open() && !ui.get_quick();
         if !open && ui.get_levels().row_count() != 0 {
             ui.set_levels(ModelRc::default());
+            ui.set_watts(ModelRc::default());
         }
         if open && (changed || ui.get_levels().row_count() == 0) {
             ui.set_levels(ModelRc::from(s.charge.points(now).as_slice()));
@@ -175,12 +227,12 @@ pub fn attach(ui: &Dashboard, device: &Device, inspect: bool) {
     let weak = ui.as_weak();
     ui.on_reset_battery(move || {
         if let Some(ui) = weak.upgrade() {
-            let mut s = state.borrow_mut();
-            s.epoch += 1;
-            s.last = None;
+            let mut s = state.lock().unwrap();
             s.source = None;
-            ui.set_battery_epoch(s.epoch as i32);
-            publish(&ui, Report::default().stats());
+            s.meter = Default::default();
+            clear_report(&ui, &mut s);
+            drop(s);
+            ui.set_desk_hint(false);
             if ui.get_candidate() {
                 ui.invoke_cancel_limit();
                 ui.set_limit("unchecked".into());

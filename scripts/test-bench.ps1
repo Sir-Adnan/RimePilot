@@ -1,6 +1,14 @@
 # Pure counter fixtures. Requires no graphics context or dashboard.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/bench.ps1"
+if ((Get-RimeCpuPercent 10000000 2) -ne [Math]::Round(50 / [Environment]::ProcessorCount,3)) {
+    throw 'Component CPU time must use the same normalization as the full group.'
+}
+foreach ($case in @(@(-1,1),@(1,0))) {
+    $rejected=$false
+    try { $null=Get-RimeCpuPercent $case[0] $case[1] } catch { $rejected=$true }
+    if (!$rejected) { throw 'Counter reset or invalid sample time accepted.' }
+}
 $group = @(
     @{IDProcess=1; CreatingProcessID=7; ElapsedTime=300}
     @{IDProcess=2; CreatingProcessID=1; ElapsedTime=100}

@@ -9,7 +9,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 
 struct Point {
     when: Instant,
-    label: slint::SharedString,
+    label: [u8; 8],
     values: [i32; 2],
 }
 
@@ -18,6 +18,17 @@ pub struct History {
     points: VecDeque<Point>,
     pinned: Option<Instant>,
     hover: Option<f32>,
+    stamp: Option<([u8; 8], slint::SharedString)>,
+}
+
+// Keep wall-clock labels inline. Time deltas still use Instant, even
+// across changes to the local clock. Only a selected label reaches Slint.
+fn timestamp(hour: u16, minute: u16, second: u16) -> [u8; 8] {
+    let digits = |n: u16| [b'0' + (n / 10) as u8, b'0' + (n % 10) as u8];
+    let [a, b] = digits(hour);
+    let [c, d] = digits(minute);
+    let [e, f] = digits(second);
+    [a, b, b':', c, d, b':', e, f]
 }
 
 // Clamp the shared tangent on each side of a sample. Each cubic then stays
@@ -35,7 +46,13 @@ impl History {
     pub fn export(&self, now: Instant) -> Vec<(u64, &str, [i32; 2])> {
         self.points
             .iter()
-            .map(|p| (now.duration_since(p.when).as_millis() as u64, p.label.as_str(), p.values))
+            .map(|p| {
+                (
+                    now.duration_since(p.when).as_millis() as u64,
+                    std::str::from_utf8(&p.label).expect("ASCII time"),
+                    p.values,
+                )
+            })
             .collect()
     }
 
@@ -44,9 +61,12 @@ impl History {
         let now = Instant::now();
         let mut prior = History::default();
         for row in rows {
-            let Ok((age, label, values)) = serde_json::from_value::<(u64, String, [i32; 2])>(row.clone()) else {
-                return;
-            };
+            let Some([age, label, values]) = row.as_array().map(Vec::as_slice) else { return };
+            let (Some(age), Some(label)) = (age.as_u64(), label.as_str()) else { return };
+            let Some([first, second]) = values.as_array().map(Vec::as_slice) else { return };
+            let number = |v: &serde_json::Value| v.as_i64().and_then(|n| i32::try_from(n).ok());
+            let [Some(first), Some(second)] = [number(first), number(second)] else { return };
+            let values = [first, second];
             let ms = elapsed.saturating_add(age);
             if ms > 300_000 {
                 continue;
@@ -63,7 +83,7 @@ impl History {
                 return;
             }
             if self.points.front().is_none_or(|p| when < p.when) {
-                prior.push(Point { when, label: label.into(), values });
+                prior.push(Point { when, label: label.as_bytes().try_into().expect("validated time"), values });
             }
         }
         for point in self.points.drain(..) {
@@ -76,7 +96,7 @@ impl History {
         let time = unsafe { GetLocalTime() };
         self.push(Point {
             when: Instant::now(),
-            label: format!("{:02}:{:02}:{:02}", time.wHour, time.wMinute, time.wSecond).into(),
+            label: timestamp(time.wHour, time.wMinute, time.wSecond),
             values: [cpu, ram],
         });
     }
@@ -280,13 +300,42 @@ impl History {
             self.pinned = None;
         }
         let Some((x, p)) = pinned.or_else(|| self.closest(seconds)) else { return Cursor::default() };
-        Cursor { active: true, pinned: pinned.is_some(), x, stamp: p.label.clone(), cpu: p.values[0], ram: p.values[1] }
+        let (label, [cpu, ram]) = (p.label, p.values);
+        let stamp = match &self.stamp {
+            Some((key, stamp)) if key == &label => stamp.clone(),
+            _ => {
+                let stamp = slint::SharedString::from(std::str::from_utf8(&label).expect("ASCII time"));
+                self.stamp = Some((label, stamp.clone()));
+                stamp
+            }
+        };
+        Cursor { active: true, pinned: pinned.is_some(), x, stamp, cpu, ram }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn timestamps_are_inline_until_selected_and_round_trip_without_clock_math() {
+        assert_eq!(&timestamp(0, 9, 5), b"00:09:05");
+        assert_eq!(&timestamp(23, 59, 59), b"23:59:59");
+        let mut h = History::default();
+        h.restore(&serde_json::json!([[1000, "23:59:59", [12, 55]], [0, "00:00:00", [13, 54]]]), 0, 100);
+        assert!(h.stamp.is_none());
+        assert_eq!(h.inspect(0.75, false, 4).stamp, "23:59:59");
+        assert_eq!(h.inspect(1., false, 4).stamp, "00:00:00");
+        assert_eq!(h.export(Instant::now())[0].1, "23:59:59");
+        for invalid in [
+            serde_json::json!([[0, "bad", [1, 2]]]),
+            serde_json::json!([[0, "12:34:56", [1, 2, 3]]]),
+            serde_json::json!([[0, "12:34:56", [4294967296_i64, 2]]]),
+        ] {
+            let mut bad = History::default();
+            bad.restore(&invalid, 0, 100);
+            assert!(bad.points.is_empty());
+        }
+    }
     #[test]
     fn handoff_preserves_labels_without_bridging_idle_time_or_stale_samples() {
         let mut old = History::default();
@@ -305,7 +354,11 @@ mod tests {
         assert_eq!(current.points.len(), 2);
     }
     fn point(start: Instant, seconds: u64, cpu: i32) -> Point {
-        Point { when: start + Duration::from_secs(seconds), values: [cpu, 52], label: seconds.to_string().into() }
+        Point {
+            when: start + Duration::from_secs(seconds),
+            values: [cpu, 52],
+            label: timestamp(0, (seconds / 60 % 60) as u16, (seconds % 60) as u16),
+        }
     }
 
     #[test]
@@ -384,7 +437,7 @@ mod tests {
         assert_eq!(trace.line.matches('C').count(), 1);
         assert_eq!(trace.area.matches('Z').count(), 2);
         assert_eq!(trace.mean, 18);
-        assert_eq!(h.inspect(1. - 10. / 60., false, 60).stamp, "1");
+        assert_eq!(h.inspect(1. - 10. / 60., false, 60).stamp, "00:00:01");
     }
 
     #[test]
@@ -466,7 +519,7 @@ mod tests {
         assert!(!h.cursor(60).active);
         assert_eq!(h.points.len(), 151);
         assert_eq!(h.samples(60).count(), 31);
-        assert_eq!(h.inspect(0., false, 60).stamp, "260");
+        assert_eq!(h.inspect(0., false, 60).stamp, "00:04:20");
         assert!(h.inspect(0., true, 60).pinned);
         assert!(!h.inspect(0., true, 60).pinned);
     }

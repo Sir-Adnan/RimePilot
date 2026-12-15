@@ -9,6 +9,71 @@ use std::{cell::Cell, rc::Rc};
 
 const AC: (bool, Option<u8>) = (true, Some(90));
 
+#[test]
+fn keyboard_idle_timeout_is_temporary_and_requires_verified_battery_and_adaptive() {
+    let (mut s, _) = session(0);
+    let now = Instant::now();
+    let battery = (Some(false), Some(55));
+    s.start(None, (false, Some(55)));
+    s.save_settings = |_| panic!("temporary idle timer must not persist");
+    s.light_hint(true, battery, now);
+    assert_eq!(s.ctl.current_timeout().unwrap(), (100, 120));
+    s.reply("game", &json!("adaptive"));
+    for power in [(None, Some(55)), (Some(false), None), (Some(true), Some(55))] {
+        s.light_hint(true, power, now);
+        assert_eq!(s.ctl.current_timeout().unwrap().1, 120);
+    }
+    s.light_hint(true, battery, now);
+    assert_eq!(s.ctl.current_timeout().unwrap(), (100, 30));
+    assert_eq!(s.ctl.settings.kb_timeout, 120);
+    s.power_at(false, (false, Some(55)), now + Duration::from_secs(13));
+    assert_eq!(s.ctl.current_timeout().unwrap().1, 120);
+    s.light_hint(true, battery, now);
+    s.reply("game", &json!("balanced"));
+    assert_eq!(s.ctl.current_timeout().unwrap().1, 120);
+    s.reply("game", &json!("adaptive"));
+    s.light_hint(true, battery, now);
+    s.end("released");
+    assert_eq!(s.ctl.current_timeout().unwrap().1, 120);
+}
+
+#[test]
+fn auto_light_preserves_hardware_keys_and_stops_after_external_timeout_edit() {
+    let (mut s, _) = session(0);
+    s.start(None, (false, Some(55)));
+    s.reply("game", &json!("adaptive"));
+    let now = Instant::now();
+    s.light_hint(true, (Some(false), Some(55)), now);
+    assert_eq!(s.light.status(), "active");
+    // Hardware hotkey changed brightness to 50% while the timer was ours.
+    s.ctl.hw.replies.borrow_mut().insert((ApgeGetFunction, crate::protocol::KB_TIMEOUT_GET), 0x1e32_0008_0000);
+    s.power_at(false, AC, now);
+    assert_eq!(s.ctl.current_timeout().unwrap(), (50, 120));
+    s.power_at(false, (false, Some(55)), now);
+    s.light_hint(true, (Some(false), Some(55)), now);
+    s.ctl.hw.replies.borrow_mut().insert((ApgeGetFunction, crate::protocol::KB_TIMEOUT_GET), 0x3c32_0008_0000);
+    s.light_hint(false, (Some(false), Some(55)), now);
+    assert_eq!(s.light.status(), "manual");
+    s.light_hint(true, (Some(false), Some(55)), now);
+    assert_eq!(s.ctl.current_timeout().unwrap(), (50, 60));
+}
+
+#[test]
+fn manual_keyboard_change_wins_over_renewal_and_restore() {
+    let (mut s, _) = session(0);
+    let now = Instant::now();
+    let battery = (Some(false), Some(55));
+    s.start(None, (false, Some(55)));
+    s.reply("game", &json!("adaptive"));
+    s.light_hint(true, battery, now);
+    assert_eq!(s.ctl.current_timeout().unwrap().1, 30);
+    assert_eq!(s.reply("timeout", &json!(60))["ok"], "timeout");
+    s.light_hint(true, battery, now);
+    assert_eq!(s.light.status(), "manual");
+    s.reply("game", &Value::Null);
+    assert_eq!(s.ctl.current_timeout().unwrap().1, 60);
+}
+
 fn session(pending: u32) -> (Session<Mock>, Rc<Cell<u32>>) {
     let hw = Mock::pt515();
     let ctl = Controller::new(hw, Capabilities::default(), Settings::default());
@@ -397,6 +462,7 @@ fn terminal_outcomes_have_english_and_persian_guidance() {
         "recovery-layout",
         "lost-control",
         "fan-unconfirmed",
+        "fan-rpm",
         "turbo-unconfirmed",
     ] {
         let en = crate::broker::session_notice(reason, false).unwrap();
@@ -670,6 +736,102 @@ fn game_power_transition_cannot_bypass_sensor_recovery() {
 }
 
 #[test]
+fn graphics_telemetry_is_bounded_temporary_and_cannot_override_an_explicit_rule() {
+    let (mut s, _) = session(0);
+    s.start(Some(balanced()), AC);
+    let valid = json!([90, 80, false]);
+    s.reply("graphics", &valid);
+    assert!(s.graphics.is_none());
+    s.reply("game", &json!("adaptive"));
+    for bad in
+        [json!([95, 96, false]), json!([101, 50, false]), json!([80, 60, 1]), json!([80, 60, false, 1]), Value::Null]
+    {
+        s.reply("graphics", &valid);
+        assert!(s.graphics.is_some());
+        s.reply("graphics", &bad);
+        assert!(s.graphics.is_none());
+    }
+    s.reply("graphics", &valid);
+    let at = Instant::now();
+    for t in (0..=12).step_by(2) {
+        s.evaluate(at + Duration::from_secs(t), Some([60, 55]), 12, 42);
+    }
+    assert_eq!(s.game.unwrap().decision(), Decision::Standby);
+    s.reply("game", &json!("eco"));
+    s.reply("graphics", &valid);
+    assert!(s.graphics.is_none() && s.ctl.settings.eco);
+}
+
+#[test]
+fn sustained_ac_drain_preserves_cooling_and_releases_without_saving() {
+    let (mut s, record) = session(0);
+    s.start(Some(Settings { turbo_button: false, balanced: true, ..Default::default() }), AC);
+    s.save_settings = |_| panic!("temporary reserve persisted");
+    s.reply("game", &json!("adaptive"));
+    let now = Instant::now();
+    for t in 0..=35 {
+        let level = if t < 5 { 68 } else { 65 };
+        s.power_at(false, (true, Some(level)), now + Duration::from_secs(t));
+        assert_eq!(s.ctl.settings.eco, t == 35);
+    }
+    assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["reason"], "reserve");
+    assert!(s.ctl.independent_cooling && !s.ctl.settings.turbo);
+    assert_eq!(record.get(), FANS | ECO);
+    s.power_at(false, (true, Some(67)), now + Duration::from_secs(36));
+    assert!(s.ctl.settings.balanced && !s.ctl.settings.eco);
+    assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["reason"], "standby");
+    s.reply("game", &Value::Null);
+    assert!(!s.ctl.independent_cooling);
+}
+
+#[test]
+fn priority_requires_adaptive_and_never_overrides_guard() {
+    let (mut s, _) = session(0);
+    s.start(Some(Settings { turbo_button: false, ..Default::default() }), AC);
+    for bad in
+        [json!(["balanced", 85, 1]), json!(["adaptive", 0, 99]), json!(["adaptive", 70, 1]), json!(["eco", 0, 2])]
+    {
+        assert!(s.reply("game", &bad)["error"].is_string());
+        assert!(s.game.is_none());
+    }
+    assert_eq!(s.reply("game", &json!(["adaptive", 85, 2]))["state"]["priority"], 2);
+    let start = Instant::now();
+    for t in 0..=3 {
+        s.evaluate(start + Duration::from_secs(t * 2), Some([62, 58]), 78, 42);
+    }
+    assert!(s.ctl.settings.balanced);
+    for t in 4..=6 {
+        s.evaluate(start + Duration::from_secs(t * 2), Some([88, 58]), 78, 42);
+    }
+    assert!(s.ctl.settings.eco);
+    assert_eq!(s.reply("game", &json!(["balanced", 85]))["state"]["priority"], 0);
+    assert!(s.ctl.settings.eco);
+}
+
+#[test]
+fn adaptive_session_uses_existing_profiles_and_releases_overrides() {
+    let (mut s, record) = session(0);
+    s.start(Some(Settings { turbo_button: false, ..Default::default() }), AC);
+    s.save_settings = |_| panic!("temporary choice persisted");
+    let at = Instant::now();
+    assert_eq!(s.reply("game", &json!(["adaptive", 85]))["state"]["reason"], "standby");
+    for i in 0..=5 {
+        s.evaluate(at + Duration::from_secs(i * 2), Some([66, 62]), 74, 48);
+    }
+    assert!(s.ctl.settings.balanced);
+    assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["reason"], "workload");
+    for i in 6..9 {
+        s.evaluate(at + Duration::from_secs(i * 2), Some([65, 87]), 74, 48);
+    }
+    assert!(s.ctl.independent_cooling && s.ctl.settings.eco);
+    assert_eq!(record.get(), FANS | ECO);
+    s.reply("game", &Value::Null);
+    assert!(!s.ctl.settings.turbo && !s.ctl.settings.balanced && !s.ctl.settings.eco);
+    assert!(!s.ctl.independent_cooling);
+    assert_eq!(record.get(), 0);
+}
+
+#[test]
 fn standby_handles_battery_without_a_game_and_restores_the_original_manual_profile() {
     let (mut s, record) = session(0);
     s.start(Some(Settings { turbo_button: false, ..Default::default() }), AC);
@@ -703,7 +865,7 @@ fn standby_handles_battery_without_a_game_and_restores_the_original_manual_profi
 }
 
 #[test]
-fn thermal_eco_keeps_balanced_fans_and_releases_only_after_sustained_cooling() {
+fn thermal_eco_keeps_independent_fans_and_releases_only_after_sustained_cooling() {
     let (mut s, record) = session(0);
     s.start(Some(balanced()), AC);
     s.save_settings = |_| panic!("temporary mode persisted");
@@ -716,7 +878,8 @@ fn thermal_eco_keeps_balanced_fans_and_releases_only_after_sustained_cooling() {
     let report = s.reply("heartbeat", &Value::Null);
     assert_eq!(report["state"]["reason"], "thermal");
     assert_eq!(report["state"]["mode"], "eco");
-    assert_eq!(s.ctl.active_curve(), Some(&s.ctl.settings.balanced_curve));
+    assert_eq!(report["state"]["independent"], true);
+    assert_eq!(s.ctl.tracks[1].pct(), 100);
     assert_eq!(record.get(), FANS | ECO);
     temp(&s, Sensor::GpuTemp, 0);
     s.tick_at(at + Duration::from_secs(6));
@@ -729,7 +892,7 @@ fn thermal_eco_keeps_balanced_fans_and_releases_only_after_sustained_cooling() {
     }
     s.tick_at(at + Duration::from_secs(26));
     assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["reason"], "balanced");
-    assert!(!s.ctl.thermal_eco && s.ctl.settings.balanced);
+    assert!(s.ctl.independent_cooling && s.ctl.settings.balanced);
     assert_eq!(record.get(), FANS);
 }
 
@@ -743,7 +906,7 @@ fn manual_eco_and_release_end_the_thermal_override() {
         for i in 0..3 {
             s.tick_at(Instant::now() + Duration::from_secs(i * 2));
         }
-        assert!(s.ctl.thermal_eco);
+        assert!(s.ctl.independent_cooling);
         if manual {
             s.reply("mode", &json!("eco"));
             assert_eq!(s.ctl.active_curve(), Some(&s.ctl.settings.eco_curve));
@@ -751,7 +914,238 @@ fn manual_eco_and_release_end_the_thermal_override() {
             s.reply("game", &Value::Null);
             assert!(s.ctl.settings.balanced);
         }
-        assert!(!s.ctl.thermal_eco && s.game.is_none());
+        assert!(!s.ctl.independent_cooling && s.game.is_none());
+    }
+}
+
+#[test]
+fn sign_in_autopilot_rebuilds_cooling_from_fresh_temperatures_on_resume() {
+    let (mut s, _) = session(0);
+    s.start_automatic(Settings::default(), None, Startup::AutoAlways, AC);
+    temp(&s, Sensor::CpuTemp, 52);
+    temp(&s, Sensor::GpuTemp, 52);
+    s.reply("game", &json!("eco"));
+    assert_eq!(s.ctl.tracks.map(|t| t.pct()), [0, 0]);
+    temp(&s, Sensor::GpuTemp, 85);
+    s.power(true, AC);
+    assert_eq!(s.ctl.tracks.map(|t| t.pct()), [0, 53]);
+    temp(&s, Sensor::CpuTemp, 0);
+    s.power(true, AC);
+    let state = s.reply("heartbeat", &Value::Null);
+    assert_eq!(state["state"]["independent"], false);
+    assert!(s.ctl.fans_on_auto());
+    assert!(!s.saved);
+}
+
+#[test]
+fn unplug_and_reconnect_leave_fan_targets_and_history_untouched() {
+    let (mut s, _) = session(0);
+    temp(&s, Sensor::CpuTemp, 85);
+    temp(&s, Sensor::GpuTemp, 55);
+    s.start(Some(balanced()), AC);
+    s.reply("game", &json!("balanced"));
+    let at = Instant::now();
+    s.tick_at(at);
+    let before = s.ctl.tracks;
+    assert_eq!(before.map(|t| t.pct()), [53, 0]);
+    s.ctl.hw.take();
+    s.power_at(false, (false, Some(75)), at);
+    assert!(s.ctl.settings.eco);
+    assert_eq!(s.ctl.tracks, before);
+    s.power_at(false, AC, at + Duration::from_secs(1));
+    s.power_at(false, AC, at + Duration::from_secs(7));
+    assert!(s.ctl.settings.balanced);
+    assert_eq!(s.ctl.tracks, before);
+    assert!(!s.ctl.hw.sets().iter().any(|(m, _)| matches!(m, SetGamingFanSpeed | SetGamingFanBehavior)));
+}
+
+#[test]
+fn ordinary_battery_use_responds_to_each_sensor_without_a_game_or_guard() {
+    for (sensor, duties) in [(Sensor::CpuTemp, [100, 0]), (Sensor::GpuTemp, [0, 100])] {
+        let (mut s, _) = session(0);
+        temp(&s, Sensor::CpuTemp, 50);
+        temp(&s, Sensor::GpuTemp, 50);
+        s.start(Some(Settings::default()), (false, Some(68)));
+        let state = s.reply("game", &json!("adaptive"));
+        assert_eq!(state["state"]["independent"], true);
+        assert_eq!(state["state"]["mode"], "eco");
+        temp(&s, sensor, 90);
+        s.tick();
+        assert_eq!(s.ctl.tracks.map(|t| t.pct()), duties);
+        assert!(!s.ctl.settings.turbo);
+        temp(&s, sensor, 0);
+        s.tick();
+        assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["independent"], false);
+        assert!(s.ctl.fans_on_auto());
+        temp(&s, sensor, 85);
+        s.tick();
+        assert!(s.ctl.fans_on_auto());
+        s.tick();
+        assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["independent"], true);
+        assert_eq!(s.ctl.tracks.map(|t| t.pct()), duties.map(|v| if v > 0 { 53 } else { 0 }));
+    }
+}
+
+#[test]
+fn eco_rule_uses_both_curves_and_manual_selection_restores_the_original_curve() {
+    let (mut s, _) = session(0);
+    temp(&s, Sensor::CpuTemp, 85);
+    temp(&s, Sensor::GpuTemp, 90);
+    s.start(Some(Settings::default()), AC);
+    assert_eq!(s.reply("game", &json!("adaptive"))["state"]["independent"], false);
+    assert_eq!(s.reply("game", &json!("eco"))["state"]["independent"], true);
+    assert_eq!(s.ctl.tracks.map(|t| t.pct()), [53, 100]);
+    assert_eq!(s.reply("mode", &json!("eco"))["state"]["independent"], false);
+    s.tick();
+    assert_eq!(s.ctl.tracks.map(|t| t.pct()), [43, 100]);
+    s.tick();
+    assert_eq!(s.ctl.tracks.map(|t| t.pct()), [35, 100]);
+}
+
+#[test]
+fn predictive_ramp_only_raises_the_heating_group_and_holds_before_ramping_down() {
+    for (sensor, signal, index) in [(Sensor::CpuTemp, "cpu-rise", 0), (Sensor::GpuTemp, "gpu-rise", 1)] {
+        let (mut s, _) = session(0);
+        temp(&s, Sensor::CpuTemp, 50);
+        temp(&s, Sensor::GpuTemp, 50);
+        s.start(Some(Settings::default()), (false, Some(60)));
+        s.reply("game", &json!("adaptive"));
+        let start = Instant::now();
+        for (secs, value) in [(0, 50), (2, 64), (4, 76)] {
+            temp(&s, sensor, value);
+            s.tick_at(start + Duration::from_secs(secs));
+        }
+        let report = s.reply("heartbeat", &Value::Null);
+        assert_eq!(report["state"]["coolingReason"], signal);
+        assert_eq!(report["state"]["reason"], "power");
+        assert_eq!(s.ctl.tracks[index].pct(), 32); // 80 °C projected, 76 measured
+        assert_eq!(s.ctl.tracks[1 - index].pct(), 0);
+        assert_eq!(s.ctl.sample.pair.unwrap()[index], 76);
+        assert!(s.ctl.tracks[index].temp().unwrap() < 76.);
+        temp(&s, sensor, 50);
+        for secs in [6, 8] {
+            s.tick_at(start + Duration::from_secs(secs));
+            assert_eq!(s.ctl.tracks[index].pct(), 32);
+        }
+        s.tick_at(start + Duration::from_secs(10));
+        assert_eq!(s.ctl.tracks[index].pct(), 22);
+        assert_eq!(s.reply("mode", &json!("eco"))["state"]["coolingReason"], "");
+    }
+}
+
+#[test]
+fn gradual_heating_on_battery_is_local_to_the_heating_fan_group() {
+    for (sensor, index) in [(Sensor::CpuTemp, 0), (Sensor::GpuTemp, 1)] {
+        let (mut s, _) = session(0);
+        temp(&s, Sensor::CpuTemp, 50);
+        temp(&s, Sensor::GpuTemp, 50);
+        s.start(Some(Settings::default()), (false, Some(66)));
+        s.reply("game", &json!(["adaptive", 85]));
+        let at = Instant::now();
+        for (i, reading) in [72, 73, 74, 75].into_iter().enumerate() {
+            temp(&s, sensor, reading);
+            s.tick_at(at + Duration::from_secs(i as u64 * 2));
+        }
+        assert_eq!(s.ctl.tracks[index].pct(), 26);
+        assert_eq!(s.ctl.tracks[1 - index].pct(), 0);
+        assert_eq!(s.ctl.sample.pair.unwrap()[index], 75);
+        assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["reason"], "power");
+    }
+}
+
+#[test]
+fn forecasts_never_trip_thermal_guard_and_sensor_loss_clears_the_trend() {
+    let (mut s, _) = session(0);
+    temp(&s, Sensor::GpuTemp, 50);
+    s.start(Some(balanced()), AC);
+    s.reply("game", &json!(["balanced", 85]));
+    let start = Instant::now();
+    for (secs, value) in [(0, 62), (2, 72), (4, 82), (6, 85), (8, 86)] {
+        temp(&s, Sensor::CpuTemp, value);
+        s.tick_at(start + Duration::from_secs(secs));
+        assert!(s.ctl.settings.balanced);
+    }
+    temp(&s, Sensor::GpuTemp, 0);
+    s.tick_at(start + Duration::from_secs(10));
+    let report = s.reply("heartbeat", &Value::Null);
+    assert_eq!(report["state"]["coolingReason"], "");
+    assert_eq!(report["state"]["fallback"], true);
+    assert!(s.ctl.fans_on_auto());
+}
+
+#[test]
+fn hot_game_exit_needs_three_cool_pairs_and_preserves_user_preferences() {
+    for target in ["after-game", "adaptive"] {
+        let (mut s, _) = session(0);
+        temp(&s, Sensor::CpuTemp, 50);
+        temp(&s, Sensor::GpuTemp, 85);
+        s.start(Some(Settings::default()), AC);
+        s.save_settings = |_| panic!("cooldown must not persist");
+        assert!(s.reply("game", &json!("after-game"))["error"].is_string());
+        s.reply("game", &json!("balanced"));
+        let report = s.reply("game", &json!(target));
+        assert_eq!(report["state"]["afterGame"], true);
+        assert_eq!(report["state"]["mode"], "balanced");
+        let at = Instant::now();
+        for (secs, value) in [(2, 60), (4, 68), (6, 62), (8, 65)] {
+            temp(&s, Sensor::GpuTemp, value);
+            s.tick_at(at + Duration::from_secs(secs));
+            assert!(s.cooldown.is_some());
+        }
+        s.tick_at(at + Duration::from_secs(10));
+        assert!(s.cooldown.is_none());
+        assert_eq!(s.reply("heartbeat", &Value::Null)["state"]["mode"], "manual");
+        assert_eq!(s.game.is_some(), target == "adaptive");
+    }
+}
+
+#[test]
+fn cooldown_is_bounded_interruptible_and_respects_power_loss() {
+    for action in ["exit", "expire", "resume", "manual", "relaunch"] {
+        let (mut s, _) = session(0);
+        temp(&s, Sensor::CpuTemp, 86);
+        s.start(Some(Settings::default()), AC);
+        s.reply("game", &json!("balanced"));
+        s.reply("game", &json!("after-game"));
+        s.power(false, (false, Some(60)));
+        assert!(s.ctl.settings.eco && s.cooldown.is_some());
+        match action {
+            "exit" => {
+                s.reply("game", &Value::Null);
+            }
+            "expire" => s.tick_at(Instant::now() + Duration::from_secs(31)),
+            "resume" => s.power(true, AC),
+            "manual" => {
+                s.reply("mode", &json!("eco"));
+            }
+            _ => {
+                s.reply("game", &json!("eco"));
+            }
+        }
+        assert!(s.cooldown.is_none());
+        assert_eq!(s.game.is_some(), action == "relaunch");
+        assert_eq!(s.ctl.settings.eco, matches!(action, "relaunch" | "manual"));
+    }
+}
+
+#[test]
+fn persistent_zero_on_any_commanded_fan_releases_control_to_firmware() {
+    for sensor in [Sensor::CpuFan, Sensor::GpuFan, Sensor::Fan3] {
+        let (mut s, record) = session(0);
+        temp(&s, Sensor::CpuTemp, 85);
+        temp(&s, Sensor::GpuTemp, 85);
+        s.start(Some(Settings::default()), AC);
+        s.reply("game", &json!("eco"));
+        temp(&s, sensor, 0);
+        let start = Instant::now();
+        for sec in (0..12).step_by(2) {
+            s.tick_at(start + Duration::from_secs(sec));
+            assert!(s.ended.is_none());
+        }
+        s.tick_at(start + Duration::from_secs(12));
+        assert_eq!(s.ended, Some("fan-rpm"));
+        assert!(s.ctl.fans_on_auto());
+        assert_eq!(record.get(), 0);
     }
 }
 

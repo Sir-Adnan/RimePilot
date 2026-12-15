@@ -1,5 +1,16 @@
 # RimePilot
 
+## 0.3.5 · 2026-12-15
+
+[Release notes](docs/releases/v0.3.5.md) · [AutoPilot guide](docs/gaming.md) · [Performance checks](docs/performance-validation.md)
+
+- Choose a base profile and enable AutoPilot separately. Preview game and power decisions before applying them.
+- See the confirmed profile, cooling cause and separate CPU and GPU readings in Live View. Smooth reuses the stationary fan lighting as blades rotate.
+- Review CPU load by time, graphics activity, discharge trends and recent decisions in Performance.
+- Use separate opt-ins for brightness, refresh rate and keyboard timeout on eligible devices.
+- Keep both sensor histories through automatic Eco and Balanced transitions. Independent cooling responds to a rise on either sensor.
+- Reduce work on covered dashboards and in the tray. Reuse timestamps and adapt passive chart motion to the distance travelled.
+
 ## 0.3.4 · 2026-12-15
 
 [Release notes](docs/releases/v0.3.4.md) · [Upgrade guide](docs/installation.md) · [Control access](docs/windows-service.md)

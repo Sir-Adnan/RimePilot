@@ -1,4 +1,5 @@
 //! Local, opt-in rules. The hardware process never receives executable names.
+use rimepilot_hardware::profiles::Priority;
 use std::{fs, path::Path, sync::mpsc, time::Duration};
 
 pub type Rules = Vec<(String, String)>;
@@ -34,6 +35,9 @@ pub struct Config {
     pub games: Rules,
     pub battery: bool,
     pub threshold: u8,
+    /// Independent opt-ins: panel brightness, refresh rate, keyboard timeout.
+    pub display: u8,
+    pub priority: Priority,
 }
 
 impl Config {
@@ -42,7 +46,7 @@ impl Config {
         self.games
             .get(index as usize)
             .and_then(|(_, name)| Target::parse(name))
-            .or(self.battery.then_some(Target::Standby))
+            .or(self.battery.then_some(Target::Adaptive))
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
@@ -53,14 +57,24 @@ impl Config {
         if v.is_array() {
             return Some(Self { games: decode(raw)?, ..Self::default() });
         }
-        if v.as_object()?.len() != 4 || v["version"] != 2 {
-            return None;
-        }
+        let version = v["version"].as_u64()?;
+        let priority = if version == 4 { Priority::parse(v["priority"].as_u64()?)? } else { Priority::Normal };
+        let display = match (version, v.as_object()?.len()) {
+            (2, 4) => 0,
+            (3, 5) | (4, 6) => u8::try_from(v["display"].as_u64()?).ok().filter(|n| *n <= 7)?,
+            _ => return None,
+        };
         let threshold = u8::try_from(v["threshold"].as_u64()?).ok()?;
         if !rimepilot_hardware::profiles::valid_threshold(threshold) {
             return None;
         }
-        Some(Self { games: decode(&v["games"].to_string())?, battery: v["battery"].as_bool()?, threshold })
+        Some(Self {
+            games: decode(&v["games"].to_string())?,
+            battery: v["battery"].as_bool()?,
+            threshold,
+            display,
+            priority,
+        })
     }
 }
 
@@ -75,7 +89,15 @@ pub fn load(path: &Path) -> Option<Config> {
 }
 
 pub fn encode(config: &Config) -> Option<String> {
-    let raw = if !config.battery && config.threshold == 0 {
+    let raw = if config.priority != Priority::Normal {
+        serde_json::json!({"version":4,"games":config.games,"threshold":config.threshold,
+            "battery":config.battery,"display":config.display,"priority":config.priority as u8})
+        .to_string()
+    } else if config.display != 0 {
+        serde_json::json!({"version":3,"games":config.games,"threshold":config.threshold,
+            "battery":config.battery,"display":config.display})
+        .to_string()
+    } else if !config.battery && config.threshold == 0 {
         serde_json::to_string(&config.games).ok()?
     } else {
         serde_json::json!({"version":2,"games":config.games,"threshold":config.threshold,"battery":config.battery})
@@ -207,6 +229,32 @@ fn disk_roundtrip_keeps_the_last_valid_rules() {
     }
     assert_eq!(load(&path).unwrap(), rules);
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn display_options_require_explicit_valid_bits_and_never_travel_with_game_lists() {
+    for display in 0..=7 {
+        let cfg = Config { display, ..Default::default() };
+        assert_eq!(Config::parse(&encode(&cfg).unwrap()), Some(cfg));
+    }
+    assert!(encode(&Config { display: 8, ..Default::default() }).is_none());
+    assert!(Config::parse(r#"{"version":3,"games":[],"battery":true,"threshold":0,"display":-1}"#).is_none());
+    assert_eq!(Config::parse("[]").unwrap().display, 0);
+}
+
+#[test]
+fn priorities_are_local_and_strictly_validated() {
+    for priority in [Priority::Normal, Priority::Efficiency, Priority::Response] {
+        let config = Config { battery: true, threshold: 90, display: 4, priority, ..Default::default() };
+        let raw = encode(&config).unwrap();
+        assert_eq!(Config::parse(&raw), Some(config));
+        assert_eq!(raw.contains("priority"), priority != Priority::Normal);
+    }
+    for n in ["-1", "256", "3", "null", "true"] {
+        let raw = r#"{"version":4,"games":[],"threshold":0,"battery":true,"display":0,"priority":N}"#.replace('N', n);
+        assert!(Config::parse(&raw).is_none());
+    }
+    assert_eq!(Config::parse("[]").unwrap().priority, Priority::Normal);
 }
 
 #[test]

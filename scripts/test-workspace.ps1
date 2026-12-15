@@ -18,14 +18,29 @@ try {
     if ($LASTEXITCODE -or ($controlTree -match '^(slint|i-slint-|winit |skia-|femtovg |glow |rimepilot v)')) {
         throw 'Control must build independently of the dashboard and graphics stack'
     }
-    $published = $versions[0]
+    # During candidate testing public downloads must still point to the
+    # released binaries. A tagged release must have its own public links.
+    $current = $versions[0]
+    $candidateNotes = "docs/releases/v$current.md"
+    $published = $current
+    if ((Get-Content -Raw -LiteralPath $candidateNotes).Contains('**Local candidate**')) {
+        if ($env:GITHUB_REF_TYPE -eq 'tag') {throw 'Finalize candidate notes before tagging.'}
+        $published = (Select-String -LiteralPath README.md -Pattern '/releases/tag/v(\d+\.\d+\.\d+)\)' | Select-Object -First 1).Matches.Groups[1].Value
+        if (!$published -or [version]$published -ge [version]$current) {throw 'Expected an earlier public release.'}
+        foreach ($type in 'msi','zip') {
+            if (!(Get-Content -Raw -LiteralPath $candidateNotes).Contains("RimePilot-$current-x64.$type")) {
+                throw "Missing candidate $type filename."
+            }
+        }
+    }
     $notes = "docs/releases/v$published.md"
     $docs = Get-Item README.md,CHANGELOG.md,docs/*.md,assets/fonts/README.md,$notes
+    if ($current -ne $published) { $docs += Get-Item -LiteralPath $candidateNotes }
     foreach ($page in 'README.md','docs/installation.md',$notes) {
         $text = Get-Content -Raw -LiteralPath $page
         foreach ($type in 'msi','zip') {
             $asset = "https://github.com/Sir-Adnan/RimePilot/releases/download/v$published/RimePilot-$published-x64.$type"
-            if (!$text.Contains($asset)) { throw "Missing $type link for $versions in $page" }
+            if (!$text.Contains($asset)) { throw "Missing $type link for $published in $page" }
         }
     }
     $count = 0

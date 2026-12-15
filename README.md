@@ -9,9 +9,9 @@
 Watch frame times while you play, trace a temperature spike and see how your battery is aging.<br>
 Tune cooling, performance and keyboard lighting on the Predator Triton 500 PT515-51.
 
-**Windows 10 & 11 x64**　·　Rust + Slint　·　English / [فارسی](#فارسی)　·　[What's new in 0.3.4](https://github.com/Sir-Adnan/RimePilot/releases/tag/v0.3.4)
+**Windows 10 & 11 x64**　·　Rust + Slint　·　English / [فارسی](#فارسی)　·　[What's new in 0.3.5](https://github.com/Sir-Adnan/RimePilot/releases/tag/v0.3.5)
 
-[**↓ Download for Windows**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.4/RimePilot-0.3.4-x64.msi)　　[**↓ Portable ZIP**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.4/RimePilot-0.3.4-x64.zip)　　[Check laptop support](#supported-laptops)
+[**↓ Download for Windows**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.5/RimePilot-0.3.5-x64.msi)　　[**↓ Portable ZIP**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.5/RimePilot-0.3.5-x64.zip)　　[Check laptop support](#supported-laptops)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/slint-smooth.png">
@@ -30,20 +30,20 @@ Tune cooling, performance and keyboard lighting on the Predator Triton 500 PT515
 | Install once, then start control without another UAC prompt on the installing account. Choose Auto or **Last on AC** for [smart startup](docs/windows-service.md#at-windows-sign-in). | Extract the whole folder and open normally. Approve the hardware helper per session. Keep `RimePilot.portable` beside the app. |
 | Includes an on-demand Windows service and a desktop shortcut by default. | No installed service. The same verified hardware controls are available on supported devices. |
 
-**Upgrading from 0.3.3?** [Remove the previous per-user installation first](docs/installation.md#upgrading-to-034). Keep your settings in AppData.
+**Upgrading?** End control and exit from the tray. Install over 0.3.4 or [remove an older per-user or same-version test build first](docs/installation.md#upgrading-to-035).
 
 ## Get started
 
-1. **Install or unpack.** The 0.3.4 packages are unsigned. [Verify the SHA-256 checksum](docs/installation.md#install), then run the MSI or extract the ZIP and open `RimePilot.exe`.
-2. **Choose your start.** Pick monitoring, Auto or your saved profile. Open **System** to review compatibility. Check the detected model, available sensors and controls. CPU load, memory and battery readings come from Windows.
+1. **Install or unpack.** The 0.3.5 packages are unsigned. [Verify the SHA-256 checksum](docs/installation.md#install), then run the MSI or extract the ZIP and open `RimePilot.exe`.
+2. **Choose your start.** Pick monitoring, Default or your saved profile. Open **System** to review compatibility. Check the detected model, available sensors and controls. CPU load, memory and battery readings come from Windows.
 3. **Explore a spike.** In **Overview → Analyze**, scroll from five minutes down to twelve seconds. Click to pin a reading and step through nearby samples with <kbd>←</kbd> <kbd>→</kbd>.
 
 ## From launch to the last frame
 
-| [Smart Profiles](docs/gaming.md#smart-profiles-20) | [Live analysis](docs/native.md#smooth-interactions) |
+| [AutoPilot · Live View](docs/gaming.md#live-view) | [Live analysis](docs/native.md#smooth-interactions) |
 | :--- | :--- |
-| [![A Balanced game rule in Preview with Battery Eco enabled](docs/images/slint-gaming.png)](docs/images/slint-gaming.png) | [![A pinned CPU and RAM sample with averages for both halves of the chart](docs/images/slint-analysis.png)](docs/images/slint-analysis.png) |
-| Set a game to **Balanced** on AC and let it switch to **Eco** on battery. Try **Preview** to see how power and sustained heat affect the choice before opting into **Auto-apply**. | Did memory use rise after launch? In this example, **Compare halves** shows average RAM usage rising from 64% to 72% while CPU load falls from 20% to 17%. Pin a point to see both readings at that instant. |
+| [![AutoPilot with simulated CPU and GPU readings and a history of power decisions](docs/images/autopilot-en.png)](docs/images/autopilot-en.png) | [![A pinned CPU and RAM sample with averages for both halves of the chart](docs/images/slint-analysis.png)](docs/images/slint-analysis.png) |
+| Why did the fans speed up in Eco? **Live View** shows power decisions and cooling side by side. Try **Performance → Preview**, then enable **AutoPilot** on Overview for this session. The example uses simulated readings. | Did memory use rise after launch? In this example, **Compare halves** shows average RAM usage rising from 64% to 72% while CPU load falls from 20% to 17%. Pin a point to see both readings at that instant. |
 
 **During play**, the [gaming overlay](docs/gaming.md#gaming-overlay) puts FPS and frame time in a corner. Switch to **Detailed** for a 32-sample frame-time graph, CPU load, memory and available temperatures. When a detected game covers the dashboard, decorative animations pause while sampling continues.
 
@@ -54,14 +54,19 @@ Tune cooling, performance and keyboard lighting on the Predator Triton 500 PT515
 
 ## Cooling, lighting and battery care
 
-Fan, performance and lighting controls require a compatible [PT515-51](#supported-laptops). Battery insights use data reported by Windows.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cooling-fa.png">
+  <img src="docs/images/cooling-en.png" width="100%" alt="CPU and GPU cooling cards in Smooth with simulated readings">
+</picture>
+
+*Smooth preview with simulated readings.* Fan, performance and lighting controls require a compatible [PT515-51](#supported-laptops). Battery insights use data reported by Windows.
 
 | Tool | What you can do |
 | :--- | :--- |
 | 🌀 **[Cooling](docs/user-guide.md#how-the-fan-curves-behave)** | Edit the Balanced and Eco curves. Each fan group follows its own chip’s temperature. **Smart Cooling** responds faster to heat spikes. **Auto** returns control to firmware. |
 | ⚡ **[Performance](docs/user-guide.md#modes-in-detail)** | Choose Eco for lighter work, Balanced for everyday use or Turbo on eligible AC power. Optional [global shortcuts](docs/gaming.md#global-shortcuts) let you switch without leaving a game. |
 | 🎨 **[RGB Studio](docs/gaming.md#rgb-studio)** | Pick colors for four keyboard zones or blend a gradient across the keys. Preview the palette before applying it to supported zones. |
-| 🔋 **[Smart Battery Care](docs/battery-care.md)** | Compare full-charge capacity with design capacity, follow up to 30 daily health estimates and set a tray reminder at **60%, 80% or 90%**. Reminders leave charging unchanged. |
+| 🔋 **[Smart Battery Care](docs/battery-care.md)** | Track 30 days of health estimates and set a tray reminder at **60%, 80% or 90%**. Follow power draw, time left and discharge trends. |
 
 ## Make it yours
 
@@ -104,7 +109,7 @@ Choose **Close to tray** or **Start at sign-in** in Settings. Right-click the [t
 
 RimePilot recognizes [39 Acer and ASUS models](docs/device-support.md#model-catalog). Open **System → Hardware** to see which features your laptop and drivers expose.
 
-| Laptop | Support in 0.3.4 |
+| Laptop | Support in 0.3.5 |
 | :--- | :--- |
 | **Acer Predator Triton 500 PT515-51** | The only model eligible for fan control, performance modes, automatic profile changes and keyboard lighting. **Read sensors** opens a separate read-only session. |
 | **Other Acer Predator, Helios and Nitro** | Windows monitoring and feature discovery where available. Select models qualify for a separate [80% charge limit check](docs/battery-care.md#firmware-limit). |
@@ -127,7 +132,7 @@ RimePilot recognizes [39 Acer and ASUS models](docs/device-support.md#model-cata
 
 [![نمای راست‌به‌چپ داشبورد رایم‌پایلوت](docs/images/slint-overview-fa.png)](docs/images/slint-overview-fa.png)
 
-<p dir="rtl">در نسخهٔ نصبی، برای کنترل خودکار هنگام ورود به ویندوز، در تنظیمات «مدیریت دسترسی» را باز کنید و «همیشه» را انتخاب کنید. در نسخهٔ قابل‌حمل هر بار شروع کنترل به تأیید ویندوز نیاز دارد. در نسخهٔ ۰٫۳٫۴، کنترل فن، حالت‌های عملکرد و نورپردازی فقط برای مدل <code>PT515-51</code> در نظر گرفته شده‌اند. تغییر تنظیمات سخت‌افزار هنوز آزمایشی است.</p>
+<p dir="rtl">در «عملکرد» ابتدا پیش‌نمایش اتوپایلوت را امتحان کنید. برای فعال‌سازی در نشست جاری، کلید اتوپایلوت را در «نمای کلی» روشن کنید. «نمای زنده» دلیل تغییر توان و واکنش فن‌ها را جداگانه نشان می‌دهد. اجرای خودکار هنگام ورود به ویندوز تنظیم جداگانه‌ای دارد. در نسخهٔ قابل‌حمل هر بار شروع کنترل به تأیید ویندوز نیاز دارد. در نسخهٔ ۰٫۳٫۵، کنترل فن، حالت‌های عملکرد و نورپردازی فقط برای مدل <code>PT515-51</code> در نظر گرفته شده‌اند. تغییر تنظیمات سخت‌افزار هنوز آزمایشی است.</p>
 
 </details>
 

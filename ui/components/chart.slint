@@ -4,6 +4,15 @@ import { PlotStroke, Motion, Ink, Label, Panel, Action, SectionTitle, Symbol, Sp
 export struct Trace { line: string, area: string, peak: int, mean: int, early: int, recent: int, low: int, count: int, percentile: int, connected: bool, start: float, first: float, second: float }
 export struct Cursor { active: bool, pinned: bool, stamp: string, x: float, cpu: int, ram: int }
 
+// End passive movement once small advances have settled. Interaction keeps
+// the full glide and every transition follows the native display clock.
+global ChartMotion {
+    public pure function travel(stride: float, width: length, hovered: bool, inspecting: bool) -> duration {
+        if !Motion.smooth || inspecting || stride <= 0 || stride > 0.6 { return 0ms; }
+        return hovered ? 480ms : clamp(115ms + 2.5ms * (width / 1px) * stride, 125ms, 420ms);
+    }
+}
+
 component Series inherits Rectangle {
     in property <Trace> data;
     in property <length> settled;
@@ -167,11 +176,10 @@ export component Chart inherits Panel {
     in property <int> previous-extent;
     private property <int> maximum: thermal ? 125 : 100;
     private property <float> phase: sequence;
-    // A small live advance needs less travel time than a large one.
-    // Preserve full display cadence and the full glide while interacting.
-    private property <duration> travel: hover.has-hover || tracker.has-hover ? 480ms :
-        clamp(200ms + 3ms * (plot.width / 1px) * stride, 220ms,480ms);
-    animate phase {duration: Motion.smooth && !root.cursor.active && root.stride > 0 ? root.travel : 0ms; easing: cubic-bezier(0.21,0.65,0.27,1);}
+    animate phase {
+        duration: ChartMotion.travel(root.stride, plot.width, hover.has-hover || tracker.has-hover, root.cursor.active);
+        easing: cubic-bezier(0.23,0.49,0.33,1);
+    }
     private property <float> glide: cursor.active || stride <= 0 || stride > 0.6 ? 0 : clamp(sequence - phase, 0, 1);
     changed thermal => {solo = 0;}
     hover := TouchArea {}
@@ -403,11 +411,10 @@ export component MiniChart inherits Panel {
     private property <length> inset: min(20px,self.width * 0.052, self.height * 0.075);
     private property <color> tone: memory ? Ink.rose : Ink.gold;
     private property <float> phase: sequence;
-    // A small live advance needs less travel time than a large one.
-    // Preserve full display cadence and the full glide while interacting.
-    private property <duration> travel: hover.has-hover || tracker.has-hover ? 480ms :
-        clamp(200ms + 3ms * (plot.width / 1px) * stride, 220ms,480ms);
-    animate phase {duration: Motion.smooth && !root.cursor.active && root.stride > 0 ? root.travel : 0ms; easing: cubic-bezier(0.21,0.65,0.27,1);}
+    animate phase {
+        duration: ChartMotion.travel(root.stride, plot.width, hover.has-hover || tracker.has-hover, root.cursor.active);
+        easing: cubic-bezier(0.23,0.49,0.33,1);
+    }
     private property <float> glide: cursor.active || stride <= 0 || stride > 0.6 ? 0 : clamp(sequence - phase, 0, 1);
     private property <float> selection: cursor.active ? cursor.x : 1;
     private property <int> value: cursor.active ? (memory ? cursor.ram : cursor.cpu) : latest;
@@ -462,6 +469,13 @@ export component MiniChart inherits Panel {
                 x: root.selection * parent.width - self.width/2; width: 24px;
                 background: @linear-gradient(90deg,transparent,root.tone.with-alpha(0.11),transparent);
                 Rectangle {width: 1px; background: root.tone.with-alpha(0.72);}
+            }
+            // A horizontal guide links the exact sample to the scale. A
+            // missing sensor has no value to place on this axis.
+            if root.cursor.active && root.value >= 0: Rectangle {
+                y: (1 - root.value / 100) * parent.height - self.height / 2;
+                height: 1phx;
+                background: @linear-gradient(90deg, root.tone.with-alpha(0.15),root.tone.with-alpha(0.55) 50%,root.tone.with-alpha(0.15));
             }
             Rectangle {
                 x: -8px; y: -8px; height: parent.height + 16px; width: parent.width + 16px; clip: true;

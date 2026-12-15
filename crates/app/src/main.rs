@@ -106,12 +106,14 @@ impl Monitor {
         }
     }
     fn sample(&mut self, ui: &Dashboard) {
-        let reading = Reading::from(self.sampler.read());
-        self.load.append(reading.cpu, reading.ram);
         if ui.get_game_covered() {
-            ui.set_game_sample(reading);
+            let (cpu, ram) = self.sampler.load_only();
+            self.load.append(cpu, ram);
+            ui.set_game_sample(Reading { cpu, ram, battery: -1, ac: -1, ..Default::default() });
             return;
         }
+        let reading = Reading::from(self.sampler.read());
+        self.load.append(reading.cpu, reading.ram);
         if reading != ui.get_data() {
             ui.set_data(reading);
         }
@@ -364,6 +366,10 @@ fn dashboard() -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
     let ui = Dashboard::new()?;
     let probe = flag("--benchmark") && flag("--inspect") && flag("--motion-probe");
+    if probe && flag("--fan-probe") {
+        ui.set_fan_probe(true);
+        eprintln!("fans: simulated RPM");
+    }
     // The D3D renderer accepts a notifier but does not publish GL frame events.
     if !skia {
         ribbon_gl::attach(&ui, probe, !flag("--cpu-wave"));
@@ -645,11 +651,14 @@ fn dashboard_pointer_and_navigation() {
     assert_eq!(ui.get_sequence(), seq);
     assert_eq!(ui.get_data(), before);
     assert!(ui.get_game_sample().ram >= 0);
+    assert!(ui.get_game_sample().capacity.is_empty());
+    assert_eq!(ui.get_game_sample().ac, -1);
     Monitor::set_covered(&ui, false);
     assert_eq!(ui.get_heat().gpu_rpm, 3400);
     hidden.invalidate(&ui);
     history.sample(&ui);
     assert!(ui.get_sequence() > seq);
+    assert!(!ui.get_data().capacity.is_empty());
     assert!(ui.invoke_font_license().contains("Chakra Petch"));
     assert!(!ui.get_cursor().active);
     for quality in [0, 1, 2] {
@@ -720,6 +729,12 @@ fn dashboard_pointer_and_navigation() {
         click(x, 600.);
         assert!(ui.get_care_open() && ui.get_covered());
         assert!(ui.get_inspecting() && !ui.get_candidate());
+        assert_eq!(ui.get_battery_chart(), 0);
+        for chart in [1, 2, 0] {
+            let x = 213. + 116. * chart as f32;
+            click(if fa { 1060. - x } else { x }, 354.);
+            assert_eq!(ui.get_battery_chart(), chart);
+        }
         ui.invoke_charge_limit(1);
         ui.invoke_set_reminder(2);
         assert!(!ui.get_limit_busy() && !ui.get_alert_pending());
@@ -962,13 +977,116 @@ fn dashboard_pointer_and_navigation() {
         assert_eq!(ui.get_access(), 0);
         assert!(!ui.get_workspace().pending && !ui.get_workspace().live);
     }
+    // Exercise the mirrored dashboard link and return without a hardware session.
+    ui.set_triton_map(true);
+    for fa in [false, true] {
+        ui.set_fa(fa);
+        slint::platform::update_timers_and_animations();
+        click(if fa { 98. } else { 962. }, 198.);
+        assert_eq!(ui.get_page(), 2);
+        click(if fa { 222. } else { 838. }, 289.);
+        assert_eq!(ui.get_page(), 0);
+        // Exercise the confirmed cooling shortcut using presentation data only.
+        let saved = ui.get_workspace();
+        let mut mock = saved.clone();
+        mock.live = true;
+        mock.independent_cooling = true;
+        mock.fallback = false;
+        ui.set_workspace(mock);
+        ui.global::<Gaming>().set_mode(2);
+        ui.global::<Gaming>().set_cooling("gpu-rise".into());
+        assert_eq!(ui.global::<Gaming>().invoke_fan_label(fa), if fa { "رشد دمای گرافیک" } else { "GPU heating up" });
+        ui.global::<Gaming>().set_cooling("".into());
+        ui.global::<Gaming>().set_after_game(true);
+        assert_eq!(ui.global::<Gaming>().invoke_fan_label(fa), if fa { "پس از بازی" } else { "Post-game cooling" });
+        slint::platform::update_timers_and_animations();
+        click(if fa { 111. } else { 949. }, 139.);
+        assert_eq!(ui.get_page(), 1);
+        ui.global::<Gaming>().set_after_game(false);
+        ui.global::<Gaming>().set_mode(0);
+        ui.set_workspace(saved);
+        ui.invoke_navigate(0);
+    }
+    ui.set_triton_map(false);
     ui.set_fa(false);
     ui.invoke_navigate(2);
     let games = ui.global::<Gaming>();
     assert!(games.get_local());
+    assert_eq!(games.get_display_mask(), 0);
+    assert_eq!(games.get_priority(), 0);
+    assert_eq!(games.invoke_delay(1, true), 45);
+    assert_eq!(games.invoke_delay(2, false), 6);
+    for fa in [false, true] {
+        ui.set_fa(fa);
+        slint::platform::update_timers_and_animations();
+        for (x, expected) in [(515., 1), (884., 2), (700., 0)] {
+            click(if fa { 1060. - x } else { x }, 390.);
+            assert_eq!(games.get_priority(), expected, "priority button, Persian={fa}");
+        }
+    }
+    ui.set_fa(false);
+    for n in [1, 2, 3, -1] {
+        games.invoke_prefer(n);
+    }
+    assert_eq!(games.get_priority(), 2);
+    for index in [0, 1, 2, -1, 3] {
+        games.invoke_toggle_display(index);
+    }
+    assert_eq!(games.get_display_mask(), 7);
+    // A fresh setup can preview AutoPilot without any game or setup step.
+    assert!(games.get_battery());
+    slint::platform::update_timers_and_animations();
+    click(565., 289.);
+    assert_eq!(games.get_mode(), 1);
+    let saved_reason = games.get_reason();
+    games.set_reason("thermal".into());
+    assert_eq!(games.invoke_power_label("balanced".into(), false), "Eco");
+    assert_eq!(games.invoke_power_label("balanced".into(), true), "اقتصادی");
+    games.set_mode(2);
+    assert_eq!(games.invoke_power_label("balanced".into(), false), "Balanced");
+    assert_eq!(games.invoke_power_label("auto".into(), true), "پیش‌فرض");
+    assert_eq!(games.invoke_power_label("manual".into(), false), "Manual");
+    assert_eq!(games.invoke_outcome("unknown".into(), false), "Unknown");
+    games.set_mode(1);
+    games.set_reason(saved_reason);
+    games.invoke_prefer(0);
+    assert_eq!(games.get_priority(), 2);
+    assert_eq!(slint::Model::row_count(&games.get_decisions()), 1);
+    games.invoke_toggle_display(0);
+    assert_eq!(games.get_display_mask(), 7);
+    games.set_activity("render".into());
+    assert_eq!(games.invoke_activity_title(false), "Creative workload");
+    assert_eq!(games.invoke_activity_title(true), "پردازش سه‌بعدی");
+    let stats: SessionStats = control::activity::Report {
+        seconds: 420,
+        light: 22,
+        heavy: 41,
+        light_seconds: 92,
+        heavy_seconds: 172,
+        pace: 6,
+        drain: Some(36),
+        fast: true,
+    }
+    .into();
+    games.set_stats(stats);
+    assert_eq!(games.get_stats().heavy_seconds, 172);
+    assert_eq!(games.get_stats().drain, 36);
+    games.set_activity("game".into());
+    games.set_gpu(73);
+    games.set_vram(3456);
+    assert_eq!(games.invoke_activity_title(false), "Likely gaming");
+    assert_eq!(games.invoke_activity_title(true), "احتمال اجرای بازی");
+    slint::platform::update_timers_and_animations();
+    assert!(matches!(games.get_reason().as_str(), "standby" | "power"));
+    click(565., 289.);
+    assert_eq!(games.get_mode(), 0);
+    assert_eq!(games.get_stats().seconds, 0);
+    assert!(!games.get_stats().fast);
+    assert!(games.get_activity().is_empty() && games.get_gpu() == -1 && games.get_vram() == -1);
     games.invoke_configure(true, 86);
-    assert!(!games.get_battery() && games.get_threshold() == 0);
+    assert!(games.get_battery() && games.get_threshold() == 0);
     games.invoke_configure(true, 85);
+    assert_eq!(games.get_display_mask(), 7);
     assert!(games.get_battery() && games.get_threshold() == 85);
     games.invoke_switch_mode(1);
     assert_eq!(games.get_mode(), 1);
@@ -978,8 +1096,10 @@ fn dashboard_pointer_and_navigation() {
     assert!(!games.invoke_edit(-1, "Game.exe".into(), false));
     games.invoke_switch_mode(0);
     assert!(games.get_reason().is_empty());
-    games.invoke_configure(false, 90);
+    assert_eq!(slint::Model::row_count(&games.get_decisions()), 0);
+    games.invoke_configure(true, 90);
     assert!(games.invoke_edit(-1, "Mock.exe".into(), false));
+    games.invoke_configure(false, 90);
     assert!(games.invoke_edit(0, "toggle".into(), false));
     assert_eq!(games.get_portable(), r#"[["Mock.exe","eco"]]"#);
     assert!(!games.invoke_edit(-1, "mock.EXE".into(), true));
@@ -987,6 +1107,8 @@ fn dashboard_pointer_and_navigation() {
     assert!(games.invoke_edit(-2, r#"[["another.exe","eco"]]"#.into(), false));
     assert_eq!(games.get_threshold(), 90);
     assert!(!games.get_battery());
+    games.invoke_prefer(0);
+    assert_eq!(games.get_priority(), 2);
     games.invoke_switch_mode(2);
     games.invoke_toggle_keys();
     assert_eq!(games.get_mode(), 0);
@@ -1020,6 +1142,35 @@ fn dashboard_pointer_and_navigation() {
     assert!(!play.get_enabled());
     play.set_open(false);
 
+    // Verify the switch separately from the control transport. Turbo must
+    // never be replaced by an automatic request.
+    let requested = Rc::new(Cell::new(-1));
+    let recorded = requested.clone();
+    games.on_switch_mode(move |mode| recorded.set(mode));
+    ui.window().dispatch_event(WindowEvent::Resized { size: LogicalSize::new(1060., 700.) });
+    for fa in [false, true] {
+        ui.invoke_navigate(0);
+        ui.set_fa(fa);
+        let x = if fa { 172. } else { 888. };
+        let mut view = ui.get_workspace();
+        view.live = true;
+        view.pending = false;
+        view.busy = false;
+        view.profile = "turbo".into();
+        ui.set_workspace(view.clone());
+        requested.set(-1);
+        click(x, 198.);
+        assert_eq!(requested.get(), -1);
+        view.profile = "auto".into();
+        ui.set_workspace(view);
+        click(x, 198.);
+        assert_eq!(requested.get(), 2);
+        games.set_mode(2);
+        click(x, 198.);
+        assert_eq!(requested.get(), 0);
+        games.set_mode(0);
+    }
+    ui.set_fa(false);
     // Drive the real color picker with a local callback instead of a client.
     ui.invoke_navigate(3);
     let mut view = ui.get_workspace();

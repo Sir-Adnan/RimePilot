@@ -1,6 +1,9 @@
 import { Ink, Motion, Label, Panel, Symbol, Action, Spotlight } from "../components/components.slint";
 
-export struct BatteryStats { health: int, full: string, design: string, remaining: string, direction: int, rate: string, mismatch: bool }
+export struct BatteryStats {
+    health: int, full: string, design: string, remaining: string, direction: int, rate: string, mismatch: bool,
+    minutes: int, elevated: bool, scale: int,
+}
 export struct BatteryPoint { value: int }
 
 component Trend inherits Panel {
@@ -8,28 +11,41 @@ component Trend inherits Panel {
     in property <[BatteryPoint]> daily;
     in property <[BatteryPoint]> levels;
     in property <bool> storage-error;
-    private property <bool> health;
-    private property <[BatteryPoint]> series: health ? daily : levels;
-    private property <int> count: health ? 30 : 60;
+    in property <[BatteryPoint]> watts;
+    in property <int> scale;
+    in-out property <int> chart;
+    private property <bool> health: chart==2;
+    private property <bool> power: chart==0;
+    private property <[BatteryPoint]> series: power ? watts : health ? daily : levels;
+    private property <int> count: power ? 40 : health ? 30 : 60;
+    private property <int> ceiling: power ? max(scale,1000) : 100;
     private property <int> pin: -1;
     private property <int> index: pin>=0 ? pin : hover.has-hover ? clamp(floor(hover.mouse-x / plot.width * count),0,count - 1) : count - 1;
     private property <int> age: count - index - 1;
     private property <int> sample: series.length==count ? series[index].value : -1;
-    private property <color> tone: health ? Ink.gold : Ink.sage;
-    changed health => {pin=-1;}
+    private property <color> tone: health ? Ink.gold : power ? Ink.sage : Ink.rose;
+    animate tone { duration: Motion.fast; }
+    changed chart => {pin=-1;}
     changed series => {pin=-1;}
     background: Ink.panel;
-    for name[i] in root.fa ? ["شارژ · ۱ ساعت","سلامت · ۳۰ روز"] : ["Charge · 1h","Health · 30d"]: Action {
-        x: root.fa ? parent.width - 127px - 116px*i : 13px + 116px*i; y: 10px; height: 30px; width: 114px;
-        label: name; primary: root.health == (i==1); hit => {root.health=i==1;}
+    Rectangle {
+        x: root.fa ? parent.width - 364px + (2 - root.chart)*116px : 16px + root.chart*116px;
+        y: 10px; height: 30px; width: 114px; border-radius: 9px;
+        background: root.tone.with-alpha(0.13);
+        animate x { duration: Motion.glide; easing: ease-out; }
+    }
+    for name[i] in root.fa ? ["توان · ۱۰ دقیقه","شارژ · ۱ ساعت","سلامت · ۳۰ روز"] : ["Power · 10m","Charge · 1h","Health · 30d"]: Action {
+        x: root.fa ? parent.width - 364px + (2 - i)*116px : 16px + 116px*i; y: 10px; height: 30px; width: 114px;
+        label: name; foreground: root.chart==i ? root.tone : Ink.dim; hit => {root.chart=i;}
     }
     Label {
-        height: 30px; y: 10px; width: parent.width - 276px; x: root.fa ? 19px : 257px;
+        height: 30px; y: 10px; width: parent.width - 400px; x: root.fa ? 19px : 381px;
         horizontal-alignment: root.fa ? left : right; font-weight: 600; color: root.tone;
         text: root.health && root.storage-error ? (root.fa ? "ذخیرهٔ تاریخچه ممکن نشد" : "Could not save history") :
             (root.age==0 ? (root.health ? (root.fa ? "امروز" : "Today") : (root.fa ? "اکنون" : "Now")) :
+            root.power ? root.age*15 + (root.fa ? " ثانیه پیش" : " s ago") :
             root.fa ? root.age + (root.health ? " روز پیش" : " دقیقه پیش") : root.age + (root.health ? " days ago" : " min ago"))
-            + "     " + Ink.reading(root.sample,false);
+            + "     " + (root.power ? (root.sample<0 ? "—" : "\u{200e}" + round(root.sample/10)/100 + " W\u{200e}") : Ink.reading(root.sample,false));
     }
     plot := Rectangle {
         width: parent.width - 38px; height: parent.height - 65px; y: 49px;
@@ -43,7 +59,8 @@ component Trend inherits Panel {
                 animate background {duration:Motion.fast;}
             }
             if point.value>=0: Rectangle {
-                width: parent.width - 3px; height: max(2px,parent.height * min(point.value,100)/100);
+                width: parent.width - 3px; height: max(2px,parent.height * min(point.value,root.ceiling)/root.ceiling);
+                animate height {duration:Motion.glide; easing:ease-out;}
                 y: parent.height - self.height; border-radius: 4px;
                 background: @linear-gradient(180deg, root.tone, root.tone.with-alpha(0.42));
                 opacity: parent.active ? 1 : 0.63;
@@ -123,7 +140,110 @@ component ChargeLimit inherits Panel {
     }
 }
 
+component EnergySummary inherits Panel {
+    in property <bool> fa;
+    in property <BatteryStats> stats;
+    in property <int> charge;
+    in property <int> ac;
+    in property <bool> charging;
+    in property <bool> desk;
+    in property <bool> suggest-limit;
+    in property <bool> suggest-reminder;
+    in property <string> source;
+    in property <float> show;
+    private property <bool> low: ac==0 && charge>=0 && charge<=15;
+    private property <bool> discharge: stats.direction == -1;
+    private property <bool> estimate: ac==0 && !charging && discharge && stats.minutes>0;
+    private property <int> hours: floor(max(stats.minutes,0)/60);
+    private property <int> minutes: mod(max(stats.minutes,0),60);
+    private property <string> duration-text: (hours>0 ? hours + (fa ? " ساعت " : "h ") : "")
+        + (minutes>0 ? minutes + (fa ? " دقیقه" : "m") : "");
+    private property <color> tone: low || stats.elevated || (ac==1 && discharge) ? Ink.rose : Ink.sage;
+    private property <string> insight:
+        low ? (fa ? "شارژ کم است. کارتان را ذخیره کنید و شارژر را وصل کنید." : "Low battery. Save your work and connect power.") :
+        ac==1 && discharge ? (fa ? "با وجود اتصال برق، باتری در حال تخلیه است. بار کاری و اتصال شارژر را بررسی کنید." : "Battery draining on AC. Check your workload and power connection.") :
+        stats.elevated ? (fa ? "مصرف در سه نمونهٔ اخیر بالاتر رفته است. برنامه‌های فعال را بررسی کنید." : "Draw rose across three readings. Check active apps if this was unexpected.") :
+        desk && suggest-limit ? (fa ? "اغلب به برق متصل هستید؟ می‌توانید سقف ۸۰٪ را در پایین بررسی کنید." : "Often plugged in? Consider the 80% charge limit below.") :
+        desk && suggest-reminder ? (fa ? "برای استفادهٔ طولانی با برق، یادآور ۸۰٪ را امتحان کنید." : "Long session on AC. Try an 80% reminder for desk use.") :
+        estimate ? (fa ? "زمان تقریبی بر اساس مصرف اخیر است و با تغییر بار کاری عوض می‌شود." : "Time left is an estimate based on recent draw. It changes with your workload.") :
+        ac==0 && discharge && !stats.mismatch && stats.remaining!="—" ? (fa ? "تخمین زمان به سه نمونهٔ معتبر با فاصلهٔ ۱۵ ثانیه نیاز دارد." : "Time estimates need three valid readings at least 15 seconds apart.") :
+        (fa ? "توان باتری از گزارش ویندوز خوانده می‌شود و با توان شارژر متفاوت است." : "Windows reports power at the battery. Adapter wattage can differ.");
+    animate tone { duration: Motion.glide; }
+    background: @linear-gradient(root.fa ? 255deg : 105deg,Ink.panel.mix(tone,0.89),Ink.panel 53%);
+    Spotlight {active: hover.has-hover; px: hover.mouse-x; py: hover.mouse-y; tone: root.tone;}
+    hover := TouchArea {}
+    Rectangle {
+        width: 31%; x: root.fa ? parent.width - self.width : 0px; y: 0px; height: 120px;
+        Label {
+            height: 23px; y: 12px; width: parent.width - 40px; horizontal-alignment: root.fa ? right : left;
+            color: root.tone; font-weight: 600;
+            text: root.estimate ? (root.fa ? "زمان تقریبی باقی‌مانده" : "Estimated time left") :
+                root.discharge ? (root.fa ? "توان تخلیه" : "Discharge rate") :
+                root.stats.direction==1 ? (root.fa ? "توان شارژ" : "Charge rate") : (root.fa ? "توان باتری" : "Battery power");
+        }
+        Label {
+            y: 34px; height: 47px; width: parent.width - 40px; horizontal-alignment: root.fa ? right : left;
+            font-size: root.estimate && root.fa ? 22px : 30px; color: Ink.white; font-weight: 600;
+            font-family: root.fa && root.estimate ? Ink.heading(true) : Ink.typeface;
+            text: root.estimate ? root.duration-text : root.stats.rate;
+        }
+        Label {
+            y: 82px; height: 25px; width: parent.width - 40px; horizontal-alignment: root.fa ? right : left;
+            text: root.estimate ? root.source + "   ·   \u{200e}" + root.stats.rate + "\u{200e}" : root.source;
+        }
+    }
+    for edge in [0.31,0.59]: Rectangle {
+        x: parent.width * (root.fa ? 1 - edge : edge); y: 19px; height: 84px; width: 1phx; background: Ink.edge;
+    }
+    Rectangle {
+        width: 28%; x: parent.width * (root.fa ? 0.41 : 0.31); y: 0px; height: 120px;
+        Label {
+            height: 23px; y: 12px; width: parent.width - 40px; horizontal-alignment: root.fa ? right : left;
+            font-weight: 600; text: root.fa ? "سلامت تخمینی" : "Estimated health";
+        }
+        Label {
+            y: 32px; height: 38px; width: parent.width - 40px; horizontal-alignment: root.fa ? right : left;
+            font-size: 27px; color: Ink.white; font-family: Ink.typeface; font-weight: 600;
+            text: Ink.reading(root.stats.health,false);
+        }
+        Rectangle {
+            y: 72px; width: parent.width - 40px; height: 5px; background: Ink.edge; border-radius: 3px;
+            Rectangle {
+                width: parent.width * clamp(root.stats.health / 100,0,1)*root.show; x: root.fa ? parent.width - self.width : 0px;
+                border-radius: 3px; background: @linear-gradient(90deg,Ink.sage,Ink.sage.brighter(0.34));
+                animate width {duration:Motion.glide; easing:ease-out;}
+            }
+        }
+        Label {
+            y: 82px; height: 25px; width: parent.width - 40px; horizontal-alignment: root.fa ? right : left;
+            text: root.stats.health<0 ? (root.fa ? "ظرفیت نامشخص" : "Capacity unavailable") :
+                root.stats.health>100 ? (root.fa ? "بالاتر از ظرفیت طراحی" : "Above design capacity") :
+                (root.fa ? "فرسودگی تخمینی   " : "Estimated wear   ") + Ink.reading(100 - root.stats.health,false);
+        }
+    }
+    for title[i] in root.fa ? ["شارژ فعلی","انرژی باقی‌مانده","شارژ کامل","ظرفیت طراحی"] :
+            ["Charge","Remaining","Full charge","Design capacity"]: Rectangle {
+        width: parent.width*0.19; height: 49px; y: 12px + floor(i/2)*51px;
+        x: root.fa ? parent.width*0.395 - self.width*(1 + mod(i,2)) : parent.width*0.605 + mod(i,2)*self.width;
+        Label {y: 0px; height: 20px; width: parent.width - 18px; horizontal-alignment: root.fa ? right : left; text: title;}
+        Label {
+            y: 19px; height: 27px; width: parent.width - 18px; horizontal-alignment: root.fa ? right : left;
+            font-size: 17px; font-weight: 600; color: i==0 ? root.tone : i==1 && root.stats.mismatch ? Ink.rose : Ink.white;
+            text: [Ink.reading(root.charge,false),root.stats.remaining,root.stats.full,root.stats.design][i];
+        }
+    }
+    Rectangle {
+        y: 119px; height: 33px; width: parent.width - 24px; border-radius: 10px;
+        background: root.tone.with-alpha(0.08);
+        Symbol {source: @image-url("../../assets/icons/Pulse.svg"); width: 17px; x: root.fa ? parent.width - 29px : 12px; tone: root.tone;}
+        Label {text: root.insight; x: root.fa ? 12px : 39px; width: parent.width - 51px; horizontal-alignment: root.fa ? right : left; color: Ink.soft;}
+    }
+}
+
 export component BatteryCare inherits FocusScope {
+    in property <[BatteryPoint]> watts;
+    in property <bool> desk-hint;
+    in-out property <int> chart;
     in property <bool> writable;
     in property <bool> fa;
     in property <BatteryStats> stats;
@@ -182,52 +302,18 @@ export component BatteryCare inherits FocusScope {
             y: 16px; height: 35px; width: 38px; x: root.fa ? 18px : parent.width - 56px;
             glyph: @image-url("../../assets/icons/X.svg"); description: root.fa ? "بستن" : "Close"; hit => {root.close();}
         }
-        Panel {
-            y: 65px; height: 146px; width: parent.width - 40px;
-            background: @linear-gradient(root.fa ? 255deg : 105deg,Ink.panel.mix(Ink.sage,0.88),Ink.panel 50%);
-            Spotlight {active: hover.has-hover; px: hover.mouse-x; py: hover.mouse-y; tone: Ink.sage;}
-            hover := TouchArea {}
-            Rectangle {
-                width: 34%; x: root.fa ? parent.width - self.width : 0px;
-                Label {
-                    height: 22px; y: 15px; width: parent.width - 44px; horizontal-alignment: root.fa ? right : left;
-                    color: Ink.sage; font-weight: 600; text: root.fa ? "سلامت تخمینی" : "Estimated health";
-                }
-                Label {
-                    y: 35px; height: 52px; width: parent.width - 44px; horizontal-alignment: root.fa ? right : left;
-                    font-size: 39px; color: Ink.white; font-family: Ink.typeface; font-weight: 600;
-                    text: root.stats.health<0 && root.busy ? "…" : Ink.reading(root.stats.health,false);
-                }
-                Rectangle {
-                    y: 93px; width: parent.width - 44px; height: 7px; background: Ink.edge; border-radius: 4px;
-                    Rectangle {
-                        width: parent.width * clamp(root.stats.health / 100,0,1)*root.show; x: root.fa ? parent.width - self.width : 0px;
-                        border-radius: 4px; background: @linear-gradient(90deg,Ink.sage,Ink.sage.brighter(0.34));
-                        animate width {duration:Motion.glide; easing:ease-out;}
-                    }
-                }
-                Label {
-                    y: 106px; height: 24px; width: parent.width - 44px; horizontal-alignment: root.fa ? right : left;
-                    text: root.stats.health<0 ? (root.fa ? "ظرفیت نامشخص" : "Capacity unavailable") :
-                        root.stats.health>100 ? (root.fa ? "بالاتر از ظرفیت طراحی" : "Above design capacity") :
-                        (root.fa ? "فرسودگی تخمینی   " : "Estimated wear   ") + Ink.reading(100 - root.stats.health,false);
-                }
-            }
-            Rectangle {x: parent.width * (root.fa ? 0.66 : 0.34); height: 70%; width: 1px; background: Ink.edge;}
-            for title[i] in root.fa ? ["شارژ فعلی","انرژی باقی‌مانده",root.stats.direction==1 ? "توان شارژ" : root.stats.direction==-1 ? "توان تخلیه" : "توان باتری","شارژ کامل","ظرفیت طراحی","منبع تغذیه"] :
-                ["Charge","Remaining",root.stats.direction==1 ? "Charge rate" : root.stats.direction==-1 ? "Discharge rate" : "Battery power","Full charge","Design capacity","Power source"]: Rectangle {
-                width: parent.width*0.21; height: 55px; y: 16px + floor(i/3)*62px;
-                x: root.fa ? parent.width*0.64 - self.width*(1 + mod(i,3)) : parent.width*0.36 + mod(i,3)*self.width;
-                Label {y: 0px; height: 19px; width: parent.width - 18px; horizontal-alignment: root.fa ? right : left; text: title;}
-                Label {
-                    y: 20px; height: 29px; width: parent.width - 18px; horizontal-alignment: root.fa ? right : left;
-                    font-size: i==5 ? 13px : 18px; font-weight: 600; color: i==5 ? Ink.sage : i==1 && root.stats.mismatch ? Ink.rose : Ink.white;
-                    text: [Ink.reading(root.charge,false),root.stats.remaining,root.stats.rate,root.stats.full,root.stats.design,
-                        root.power-label][i];
-                }
-            }
+        EnergySummary {
+            y: 65px; height: 163px; width: parent.width - 40px;
+            fa: root.fa; stats: root.stats; charge: root.charge; ac: root.ac; charging: root.charging;
+            show: root.show; source: root.power-label; desk: root.desk-hint && root.ac==1 && root.limit!="limited";
+            suggest-limit: root.writable && root.limit=="default" && !root.limit-busy;
+            suggest-reminder: root.tray-ready && root.reminder==0 && !root.inspecting;
         }
-        Trend {y: 223px; height: 130px; width: parent.width - 40px; fa: root.fa; daily: root.daily; levels: root.levels; storage-error: root.storage-error;}
+        Trend {
+            y: 240px; height: 113px; width: parent.width - 40px; fa: root.fa;
+            daily: root.daily; levels: root.levels; storage-error: root.storage-error;
+            watts: root.watts; scale: root.stats.scale; chart <=> root.chart;
+        }
         Panel {
             y: 365px; height: 72px; width: parent.width - 40px; background: Ink.panel;
             Label {

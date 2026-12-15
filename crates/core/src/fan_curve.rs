@@ -114,10 +114,35 @@ impl FanCurve {
         }
         self.points.last().unwrap().1
     }
+}
 
-    /// Lowest non-zero speed: the duty of the first point.
-    fn min_pct(&self) -> u8 {
-        self.points[0].1
+/// A borrowed cooling policy. Interpolate each curve before comparing: the
+/// higher demand can change between adjacent points, even on stock curves.
+#[derive(Clone, Copy)]
+pub struct FanResponse<'a> {
+    primary: &'a FanCurve,
+    other: Option<&'a FanCurve>,
+}
+
+impl<'a> FanResponse<'a> {
+    #[must_use]
+    pub fn single(curve: &'a FanCurve) -> Self {
+        Self { primary: curve, other: None }
+    }
+
+    #[must_use]
+    pub fn independent(eco: &'a FanCurve, balanced: &'a FanCurve) -> Self {
+        Self { primary: eco, other: Some(balanced) }
+    }
+
+    fn start(self) -> u8 {
+        let first = self.primary.start();
+        self.other.map_or(first, |other| first.min(other.start()))
+    }
+
+    fn demand(self, temp: f32) -> u8 {
+        let duty = self.primary.pct_at(temp);
+        self.other.map_or(duty, |other| duty.max(other.pct_at(temp)))
     }
 }
 
@@ -165,8 +190,19 @@ impl FanTrack {
     /// Use the same validated curve with a faster attack on a sharp rise above
     /// its start point. Cooling, emergency response and down-ramp stay unchanged.
     pub fn follow(&mut self, curve: &FanCurve, raw: f32, smart: bool) -> u8 {
+        self.respond(FanResponse::single(curve), raw, smart)
+    }
+
+    /// One sensor, one smoothing history and one down-ramp per fan group.
+    pub fn respond(&mut self, response: FanResponse<'_>, raw: f32, smart: bool) -> u8 {
+        self.control(response, raw, smart, None, false)
+    }
+
+    /// Forecasts may raise the fan request, but cannot affect the measured
+    /// history, weaken the raw high-temperature response or exceed the curves.
+    pub fn control(&mut self, response: FanResponse<'_>, raw: f32, smart: bool, floor: Option<f32>, hold: bool) -> u8 {
         let mut ema = match self.ema {
-            Some(e) if smart && raw >= f32::from(curve.start()) && raw - e >= 6.0 => e + 0.6 * (raw - e),
+            Some(e) if smart && raw >= f32::from(response.start()) && raw - e >= 6.0 => e + 0.6 * (raw - e),
             None => raw,
             Some(e) => e + EMA_ALPHA * (raw - e),
         };
@@ -174,16 +210,17 @@ impl FanTrack {
             ema = ema.max(raw);
         }
         self.ema = Some(ema);
-        let target = curve.pct_at(ema);
         let cur = self.pct;
+        let target = response.demand(ema.max(floor.unwrap_or(ema))).max(if hold { cur } else { 0 });
         self.pct = if target >= cur {
             target
         } else if target == 0 {
             // Below the start temperature: keep turning slowly until clearly cooler, then stop.
             // Stopping happens from the curve's lowest speed, so after a fast cool-down the fans
             // still step down first instead of going straight from e.g. 40 % to off.
-            let min = curve.min_pct();
-            if ema < f32::from(curve.start()) - STOP_HYSTERESIS && cur <= min {
+            let threshold = f32::from(response.start());
+            let min = response.demand(threshold);
+            if ema < threshold - STOP_HYSTERESIS && cur <= min {
                 0
             } else {
                 cur.saturating_sub(DOWN_STEP).max(min)
@@ -200,6 +237,40 @@ impl FanTrack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_cooling_follows_crossing_curves_at_each_temperature() {
+        let eco = FanCurve::eco_default();
+        let balanced = FanCurve::balanced_default();
+        let response = FanResponse::independent(&eco, &balanced);
+        assert_eq!(response.demand(60.), 10);
+        assert_eq!(response.demand(85.), 53);
+        assert_eq!(response.demand(90.), 100);
+        let custom = FanCurve::parse("52:18,80:19,91:100").unwrap();
+        let response = FanResponse::independent(&custom, &balanced);
+        assert_eq!(response.start(), 52);
+        for i in 400u16..=960 {
+            let t = f32::from(i) / 10.;
+            assert_eq!(response.demand(t), custom.pct_at(t).max(balanced.pct_at(t)));
+        }
+    }
+
+    #[test]
+    fn independent_cooling_retains_emergency_response_and_slow_release() {
+        let eco = FanCurve::eco_default();
+        let balanced = FanCurve::balanced_default();
+        let response = FanResponse::independent(&eco, &balanced);
+        for smart in [false, true] {
+            let mut fan = FanTrack::default();
+            assert_eq!(fan.respond(response, 50., smart), 0);
+            assert_eq!(fan.respond(response, 90., smart), 100);
+            assert_eq!(fan.respond(response, 50., smart), 90);
+            for _ in 0..20 {
+                fan.respond(response, 50., smart);
+            }
+            assert_eq!(fan.pct(), 0);
+        }
+    }
 
     #[test]
     fn smart_ramps_earlier_without_bypassing_the_curve() {

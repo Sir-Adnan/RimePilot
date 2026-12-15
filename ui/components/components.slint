@@ -115,6 +115,7 @@ export component Symbol inherits Image {
 }
 
 export component Action inherits Rectangle {
+    out property <bool> focused: key.has-focus;
     in property <string> label;
     in property <image> glyph;
     in property <bool> with-icon;

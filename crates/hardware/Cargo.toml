@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 rimepilot-core.workspace = true
+rimepilot-load.workspace = true
 rimepilot-broker.workspace = true
 serde_json.workspace = true
 

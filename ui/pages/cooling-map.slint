@@ -10,7 +10,7 @@ component Group inherits Rectangle {
     in property <Heat> heat;
     in property <bool> paused;
     private property <color> tone: gpu ? #f5ad91 : #b9a5ff;
-    private property <float> lift: point.has-hover ? 1 : 0;
+    private property <float> lift: point.has-hover && !paused && Motion.smooth ? 1 : 0;
     animate lift {duration:Motion.glide; easing:ease-out;}
     background: @linear-gradient(165deg,tone.with-alpha(0.13+0.08*lift),tone.with-alpha(0.02));
     border-color: tone.with-alpha(0.32+0.35*lift); border-width: 1px; border-radius: 18px;
@@ -24,7 +24,8 @@ component Group inherits Rectangle {
             rpm: root.gpu ? (i==0 ? root.heat.gpu-rpm : root.heat.third) : root.heat.cpu-rpm;
             duty: root.gpu ? (i==0 ? root.heat.gpu-duty : root.heat.third-duty) : root.heat.cpu-duty;
             paused: root.paused; lift: root.lift;
-            pointer: point.has-hover ? (point.mouse-x/root.width - 0.5)*2 : 0;
+            pointer: root.lift > 0 ? clamp((point.mouse-x/root.width - 0.5)*2,-1,1)*root.lift : 0;
+            elevation: root.lift > 0 ? clamp((point.mouse-y/root.height - 0.5)*2,-1,1)*root.lift : 0;
         }
     }
     Label {

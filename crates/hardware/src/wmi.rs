@@ -261,6 +261,7 @@ impl Target {
 }
 
 mod battery;
+pub mod panel;
 pub(crate) use battery::Battery;
 
 /// One live connection to `ROOT\WMI`.

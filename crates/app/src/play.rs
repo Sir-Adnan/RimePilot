@@ -117,18 +117,17 @@ impl Session {
             return;
         }
         self.tick = self.tick.wrapping_add(1);
-        let data = if ui.get_paused() {
+        let (cpu, ram) = if ui.get_paused() {
             if entering || self.tick.is_multiple_of(2) {
                 ui.invoke_poll_device();
             }
-            self.paused_sample.read().into()
-        } else if ui.get_game_covered() {
-            ui.get_game_sample()
+            self.paused_sample.load_only()
         } else {
-            ui.get_data()
+            let data = if ui.get_game_covered() { ui.get_game_sample() } else { ui.get_data() };
+            (data.cpu, data.ram)
         };
         let heat = if ui.get_game_covered() { ui.get_game_heat() } else { ui.get_heat() };
-        let sys = [data.cpu, data.ram, heat.cpu, heat.gpu];
+        let sys = [cpu, ram, heat.cpu, heat.gpu];
         let stats = self.stats.as_mut().unwrap();
         stats.sample(&frames, sys);
         if ui.get_page() == 2 && !ui.get_paused() && !ui.get_game_covered() && p.get_open() {

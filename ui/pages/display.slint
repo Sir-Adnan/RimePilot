@@ -1,0 +1,102 @@
+import { Ink, Label, Action, Symbol, Motion } from "../components/components.slint";
+
+export component DisplayCare inherits Rectangle {
+    in property <bool> fa;
+    in property <bool> editable;
+    in property <bool> adaptive;
+    in property <int> mode;
+    in property <int> mask;
+    in property <[string]> status;
+    callback toggle(int);
+    private property <bool> open;
+    private property <float> reveal: open ? 1 : 0;
+    animate reveal {duration: Motion.glide; easing: cubic-bezier(0.2,0.75,0.18,1);}
+    private property <int> count: mod(mask,2) + mod(floor(mask/2),2) + floor(mask/4);
+    private property <color> tone: count>0 && adaptive ? Ink.sage : Ink.gold;
+    animate tone {duration:Motion.fast;}
+    height: 68px + reveal*239px;
+    border-color: tone.with-alpha(0.24); border-width: 1px; border-radius:15px;
+    background:@linear-gradient(fa ? 260deg : 100deg,tone.with-alpha(0.075),Ink.canvas 90%);
+    clip:true;
+    private property <string> title: fa ? "نمایشگر و نور کیبورد" : "Display & lighting";
+    private property <string> sub: !adaptive ? (fa ? "ابتدا مدیریت تطبیقی توان را روشن کنید" : "Enable Adaptive power first") :
+        mode==1 ? (fa ? "پیش‌نمایش · هیچ تنظیمی تغییر نمی‌کند" : "Preview only · No changes applied") :
+        mode==2 && count==0 ? (fa ? "برای ویرایش، اتوپایلوت را متوقف کنید" : "Stop AutoPilot to edit") :
+        mode==2 ? (fa ? "وضعیت هر گزینه را بررسی کنید" : "View current status for each option") :
+        (fa ? "اختیاری · فقط روی باتری با اتوپایلوت" : "Optional · On battery with AutoPilot");
+    Action {
+        y:0; height:68px; width:parent.width; custom-content:true;
+        description:root.title + " · " + root.sub;
+        hit => {root.open = !root.open;}
+        Rectangle {
+            x: root.fa ? parent.width - 50px : 13px; width:37px; height:37px;
+            border-radius:12px; background:root.tone.with-alpha(0.13);
+            Symbol {width:21px; source:@image-url("../../assets/icons/Laptop.svg"); tone:root.tone;}
+        }
+        Label {y:10px; height:22px; width:parent.width - 155px; x:root.fa ? 95px : 60px;
+            font-size:14px; font-weight:600; color:Ink.white; text:root.title; horizontal-alignment:root.fa ? right : left;}
+        Label {y:32px; height:27px; width:parent.width - 155px; x:root.fa ? 95px : 60px;
+            font-size:12px; text:root.sub; wrap:word-wrap; horizontal-alignment:root.fa ? right : left;}
+        Rectangle {
+            width:47px; height:25px; x:root.fa ? 39px : parent.width - 86px;
+            background:root.tone.with-alpha(0.1); border-radius:9px;
+            Label {font-size:12px; color:root.tone; font-weight:600; text:root.count + " / 3";}
+        }
+        Symbol {x:root.fa ? 12px : parent.width - 30px; width:17px; source:@image-url("../../assets/icons/Down.svg");
+            tone:root.tone; transform-rotation:180deg*root.reveal;}
+    }
+    if root.reveal > 0: Rectangle {
+        y:68px; height:239px; opacity:root.reveal;
+        for title[i] in root.fa ? ["روشنایی تطبیقی","نرخ نوسازی","نور کیبورد"] :
+                ["Adaptive brightness","Refresh rate","Keyboard light"]: Rectangle {
+            y:i*61px; height:61px; width:parent.width - 26px;
+            private property <bool> selected: mod(floor(root.mask / [1,2,4][i]),2)==1;
+            private property <string> state: root.status.length==3 ? root.status[i] : "";
+            private property <string> hint: i==0 ? (root.fa ? "کاهش ۱۰ تا ۲۵ واحد، با کف ۳۵٪" : "Dim by 10–25 points, down to 35%") :
+                i==1 ? (root.fa ? "۶۰ هرتز در صورت پشتیبانی · احتمال پرش تصویر" : "60 Hz if supported · Screen may blink") :
+                (root.fa ? "خاموشی پس از ۳۰ ثانیه بی‌کاری" : "Turn off after 30 seconds of inactivity");
+            private property <string> detail: !selected || root.mode==0 || !root.adaptive ? hint :
+                root.mode==1 && state=="suggest" ? (root.fa ? "پیشنهاد · " : "Would apply · ") + hint :
+                state=="manual" ? (root.fa ? "توقف تا پایان نشست · تغییر دستی" : "Manual change · Paused this session") :
+                state=="active" ? (root.fa ? "فعال · " : "Active · ") + hint :
+                state=="unavailable" ? (root.fa ? "در دسترس نیست یا تغییر تأیید نشد" : "Unavailable or change unconfirmed") :
+                state=="protected" ? (root.fa ? "توقف برای بازی، ویدئو یا تمام‌صفحه" : "Paused for gaming, video or fullscreen") :
+                state=="unchanged" ? (root.fa ? "تنظیم فعلی کافی است" : "Current setting already meets target") :
+                (root.fa ? "در انتظار شرایط مناسب روی باتری" : "Waiting for eligible battery use");
+            Rectangle {y:0; height:1phx; background:Ink.edge;}
+            Symbol {x:root.fa ? parent.width - 27px : 7px; width:19px; tone:parent.selected ? Ink.sage : Ink.dim;
+                source: i==0 ? @image-url("../../assets/icons/Brightness.svg") :
+                    i==1 ? @image-url("../../assets/icons/Pulse.svg") : @image-url("../../assets/icons/Keyboard.svg"); }
+            Label {x: root.fa ? 84px : 38px; y:6px; height:20px; width:parent.width - 122px; color:Ink.white;
+                font-weight:600; horizontal-alignment: root.fa ? right : left; text:title;}
+            Label {x: root.fa ? 84px : 38px; y:26px; height:30px; width:parent.width - 122px;
+                horizontal-alignment: root.fa ? right : left; font-size:12px; wrap:word-wrap; text:parent.detail;
+                color:parent.state=="unavailable" && parent.selected ? Ink.rose : Ink.dim;}
+            choice := Action {
+                width:70px; height:32px; x:root.fa ? 0 : parent.width - self.width;
+                available: root.editable && (root.adaptive || parent.selected) && root.open;
+                custom-content:true;
+                private property <bool> on:parent.selected;
+                description:title + " · " + parent.detail + (on ? (root.fa ? " · روشن" : " · On") : (root.fa ? " · خاموش" : " · Off"));
+                hit => {root.toggle(i);}
+                Rectangle {
+                    width:43px; height:23px; border-radius:12px;
+                    background:parent.on ? Ink.sage : Ink.edge;
+                    animate background {duration:Motion.fast;}
+                    Rectangle {
+                        x:root.fa != choice.on ? 23px : 3px; width:17px; height:17px; border-radius:9px;
+                        background:choice.on ? (Ink.light ? #fff : Ink.canvas) : Ink.dim;
+                        animate x {duration:Motion.glide; easing:cubic-bezier(0.15,0.8,0.3,1);}
+                    }
+                }
+            }
+        }
+        Label {
+            y:186px; height:48px; width:parent.width - 38px; font-size:12px; wrap:word-wrap;
+            horizontal-alignment:root.fa ? right : left;
+            text:root.mode>0 ? (root.fa ? "برای ویرایش، اجرا یا پیش‌نمایش را متوقف کنید." : "Stop AutoPilot or preview to edit these choices.") :
+                (root.fa ? "هنگام بازی و تماشای ویدئو تنظیمات قبلی برمی‌گردند. تغییر دستی شما اولویت دارد." :
+                "Games and video restore your previous settings. Manual changes take priority.");
+        }
+    }
+}

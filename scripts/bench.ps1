@@ -141,6 +141,11 @@ function Measure-RimeInterval($process, $Seconds, [scriptblock]$Check = {}, [swi
     Get-RimeStatistics $samples -Raw:$Raw
 }
 
+function Get-RimeCpuPercent([double]$Ticks, [double]$Seconds) {
+    if ($Ticks -lt 0 -or $Seconds -le 0) { throw 'Invalid CPU interval.' }
+    [Math]::Round(100 * $Ticks / 1e7 / $Seconds / [Environment]::ProcessorCount, 3)
+}
+
 function Get-RimeStatistics($samples, [switch]$Raw) {
     $first = $prior = $samples[0]
     $span = $samples[-1].Time - $first.Time
@@ -170,7 +175,7 @@ function Get-RimeStatistics($samples, [switch]$Raw) {
         Duration=[Math]::Round($span,2)
         Samples=$memory.Count
         Processes=$current.Cpu.Count
-        CpuPercent=[Math]::Round($cpu * $factor / [Environment]::ProcessorCount,3)
+        CpuPercent=Get-RimeCpuPercent $cpu $span
         GpuEnginePercent=if ($gpu.Count) { [Math]::Round(($gpu.Values | Measure-Object -Maximum).Maximum * $factor,3) }
         MeanPrivateMiB=[Math]::Round(($memory | Measure-Object -Average).Average,2)
         PeakPrivateMiB=[Math]::Round(($memory | Measure-Object -Maximum).Maximum,2)

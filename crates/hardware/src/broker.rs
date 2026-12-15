@@ -1,6 +1,8 @@
 //! Only this process owns the writable hardware controller.
 use rimepilot_broker as pipe;
 pub use rimepilot_broker::{service, session_notice, standard_user, Access, Client, Startup};
+mod cooling;
+mod idle_light;
 mod recovery;
 mod session;
 use crate::device::Device;

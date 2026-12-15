@@ -1,0 +1,108 @@
+export struct GameRule { name: string, eco: bool }
+export struct DecisionRow { elapsed: string, code: string }
+export struct SessionStats { seconds:int, light:int, heavy:int, light-seconds:int, heavy-seconds:int, drain:int, fast:bool, pace:int }
+export global Gaming {
+    in property <SessionStats> stats;
+    in property <[DecisionRow]> decisions;
+    in property <int> priority;
+    callback prefer(int);
+    pure callback delay(int, bool) -> int;
+    public pure function outcome(code:string, fa:bool) -> string {
+        code == "cooldown" ? (fa ? "خنک‌سازی" : "Cooldown") :
+        code == "standby" ? (fa ? "پروفایل اصلی" : "Base profile") :
+        code == "waiting" || code == "" ? (fa ? "در انتظار" : "Waiting") :
+        code == "workload" || code == "balanced" ? (fa ? "متعادل" : "Balanced") :
+        code == "eco" || code == "power" || code == "reconnecting" || code == "thermal" || code == "reserve" || code == "light" ?
+            (fa ? "اقتصادی" : "Eco") : (fa ? "نامشخص" : "Unknown")
+    }
+    // Simulation reports a recommendation. A live session reports the
+    // confirmed profile even while a different decision is pending.
+    public pure function power-label(profile:string, fa:bool) -> string {
+        mode == 1 ? outcome(reason,fa) :
+        profile == "auto" ? (fa ? "پیش‌فرض" : "Default") :
+        profile == "turbo" ? (fa ? "توربو" : "Turbo") :
+        profile == "manual" ? (fa ? "دستی" : "Manual") :
+        outcome(profile,fa)
+    }
+    public pure function why(code:string, fa:bool) -> string {
+        code == "power" ? (fa ? "باتری یا محدودیت برق" : "Battery or power limit") :
+        code == "reconnecting" ? (fa ? "در انتظار ۵ ثانیه برق پایدار" : "Checking for 5 seconds of stable AC") :
+        code == "thermal" ? (fa ? "گرمای مداوم · کاهش توان" : "Sustained heat · Limiting power") :
+        code == "reserve" ? (fa ? "افت شارژ با برق متصل" : "Charge falling on AC") :
+        code == "light" ? (fa ? "بار سبک و دمای پایین" : "Light load and low temperatures") :
+        code == "workload" ? (fa ? "بار پردازشی مداوم" : "Sustained CPU or GPU demand") :
+        code == "balanced" || code == "eco" ? (fa ? "قانون بازی" : "Game rule") :
+        code == "cooldown" ? (fa ? "پس از بازی · تا ۳۰ ثانیه" : "After gaming · Up to 30 seconds") :
+        code == "standby" ? (fa ? "نیازی به تغییر توان نیست" : "No power change needed") :
+        code == "waiting" ? (fa ? "در انتظار بازی ثبت‌شده" : "Waiting for a matching game") :
+        (fa ? "در حال بررسی…" : "Checking conditions…")
+    }
+    public pure function current-reason(fa:bool) -> string {
+        reason == "standby" && after-game ? (fa ? "خنک‌سازی پس از بازی · تا ۳۰ ثانیه" : "Post-game cooling · Up to 30 seconds") :
+        (reason == "balanced" || reason == "eco") && matched >= 0 && matched < rules.length ?
+            why(reason, fa) + "  ·  " + rules[matched].name :
+        why(reason == "" && !battery && matched == -1 ? "waiting" : reason, fa)
+    }
+    in property <[GameRule]> rules;
+    in property <int> mode;
+    in property <int> matched: -1;
+    in property <bool> local;
+    in property <bool> damaged;
+    in property <bool> keys;
+    in property <bool> battery;
+    in property <int> threshold;
+    in property <int> display-mask;
+    in property <string> brightness-state;
+    in property <string> refresh-state;
+    in property <string> keyboard-state;
+    callback toggle-display(int);
+    in property <int> peak: -1;
+    in property <string> reason;
+    in property <string> activity;
+    in property <int> gpu: -1;
+    in property <int> vram: -1;
+    callback measured(int, string, int, int, int, bool, bool, SessionStats);
+    public pure function activity-title(fa:bool) -> string {
+        matched >= 0 && matched < rules.length ? (fa ? "بازی ثبت‌شده" : "Game rule") :
+        activity == "game" ? (fa ? "احتمال اجرای بازی" : "Likely gaming") :
+        activity == "web" ? (fa ? "وب‌گردی" : "Browsing") :
+        activity == "video" ? (fa ? "پخش ویدئو" : "Video playback") :
+        activity == "build" ? (fa ? "احتمال کامپایل" : "Likely build") :
+        activity == "code" ? (fa ? "برنامه‌نویسی" : "Coding") :
+        activity == "background" ? (fa ? "پردازش پس‌زمینه" : "Background load") :
+        activity == "idle" ? (fa ? "بدون فعالیت" : "Idle") :
+        activity == "mixed" ? (fa ? "بار پردازشی ترکیبی" : "CPU + GPU load") :
+        activity == "render" ? (fa ? "پردازش سه‌بعدی" : "Creative workload") :
+        activity == "graphics" ? (fa ? "پردازش گرافیکی" : "GPU workload") :
+        activity == "cpu" ? (fa ? "بار پردازنده" : "CPU workload") :
+        activity == "everyday" ? (fa ? "استفادهٔ عادی" : "Everyday use") :
+        (fa ? "در حال بررسی…" : "Sampling…")
+    }
+    in property <string> cooling;
+    in property <bool> after-game;
+    public pure function fan-label(fa:bool) -> string {
+        cooling == "cpu-rise" ? (fa ? "رشد دمای پردازنده" : "CPU heating up") :
+        cooling == "gpu-rise" ? (fa ? "رشد دمای گرافیک" : "GPU heating up") :
+        cooling == "both-rise" ? (fa ? "رشد دمای هر دو" : "CPU + GPU rising") :
+        cooling == "cpu-hot" ? (fa ? "گرمای پردازنده" : "Sustained CPU heat") :
+        cooling == "gpu-hot" ? (fa ? "گرمای گرافیک" : "Sustained GPU heat") :
+        cooling == "both-hot" ? (fa ? "گرمای هر دو قطعه" : "CPU + GPU heat") :
+        after-game ? (fa ? "پس از بازی" : "Post-game cooling") :
+        cooling == "holding" ? (fa ? "حفظ دور فن" : "Holding fan speed") :
+        (fa ? "کنترل مستقل فن‌ها" : "Independent fans")
+    }
+    public pure function fan-help(fa:bool) -> string {
+        cooling.ends-with("-rise") ? (fa ? "روند افزایشی دما · خنک‌سازی پیشگیرانه" : "Rising temperatures · Cooling ahead of demand") :
+        cooling.ends-with("-hot") ? (fa ? "گرمای مداوم · واکنش به دمای واقعی قطعه" : "Sustained heat · Fans follow the current reading") :
+        after-game ? (fa ? "خنک‌سازی پس از بازی تا ۳۰ ثانیه" : "Cooling after play for up to 30 seconds") :
+        cooling == "holding" ? (fa ? "مکث کوتاه پیش از کاهش دور فن" : "Brief hold to prevent fan speed oscillation") :
+        (fa ? "هر گروه فن با دمای قطعهٔ خودش تنظیم می‌شود" : "CPU and GPU fans follow their own temperatures")
+    }
+    in property <int> pause-reason;
+    callback configure(bool,int);
+    in property <string> portable;
+    callback edit(int,string,bool) -> bool;
+    callback switch-mode(int);
+    callback toggle-keys();
+    callback result(int,int);
+}

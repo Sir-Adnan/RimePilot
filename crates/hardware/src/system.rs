@@ -150,7 +150,8 @@ pub fn power_status() -> (bool, Option<u8>) {
 }
 
 /// Preserve unknown AC status for the dashboard.
-pub(crate) fn reported_power() -> (Option<bool>, Option<u8>) {
+#[must_use]
+pub fn reported_power() -> (Option<bool>, Option<u8>) {
     let mut ps = SYSTEM_POWER_STATUS::default();
     if unsafe { GetSystemPowerStatus(&raw mut ps) }.is_err() {
         return (None, None);

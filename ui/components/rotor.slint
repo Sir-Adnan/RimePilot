@@ -1,0 +1,106 @@
+import { Motion } from "components.slint";
+
+// A fixed bevel, a recessed hub and a moving reflection above the blades.
+// The two axes follow the pointer directly. Only light intensity eases.
+component Housing inherits Rectangle {
+    in property <color> tone;
+    in property <float> lift;
+    in property <float> pointer;
+    in property <float> elevation;
+    private property <angle> key: 138deg + pointer*32deg - elevation*12deg;
+    Rectangle {
+        width: 85%; height: self.width; border-radius: self.width/2;
+        background: @linear-gradient(root.key,#dbecff73,#adcfff0d 29%,#06091c58 55%,root.tone.with-alpha(0.14 + 0.08*root.lift) 86%,#11192a80);
+        border-width: 1phx; border-color: #d4e6ff63;
+        Rectangle {
+            border-radius: self.width/2;
+            background: @radial-gradient(circle,#02051185 20%,#04081200 31%, #05091100 48%, #05091144 60%, #02050eef 70%);
+        }
+    }
+    if root.lift > 0: Rectangle {
+        width: 43%; height: self.width;
+        x: (parent.width - self.width) * (0.5 + root.pointer * 0.38);
+        y: (parent.height - self.height) * (0.4 + root.elevation * 0.27);
+        background: @radial-gradient(circle,#e2f2ff.with-alpha(0.32 * root.lift),#deecff00 68%);
+    }
+    Rectangle {
+        width: 28%; height: self.width; border-radius: self.width/2;
+        background: @linear-gradient(root.key,#d7eaff,#52647d 20%,#111725 46%,#070b14 70%,root.tone);
+        Rectangle {
+            width: 84%; height: self.width; border-radius: self.width/2;
+            background: @linear-gradient(root.key,#465671,#161e30 54%,#060b14);
+            Rectangle {
+                width: 89%; height: self.width; border-radius: self.width/2;
+                background: @radial-gradient(circle,root.tone.with-alpha(0.32 + root.lift*0.26),root.tone.with-alpha(0) 68%);
+            }
+        }
+    }
+    Rectangle {
+        width: parent.width * 0.053; height: self.width; border-radius: self.width/2;
+        background: @linear-gradient(root.key,root.tone.mix(#ffffff,0.5),root.tone 64%);
+    }
+}
+
+export component Rotor inherits Rectangle {
+    in property <int> duty;
+    in property <int> rpm;
+    in property <bool> paused;
+    // Slow the real tachometer down for legibility. Rebase at the old
+    // angle before every speed change so the blades never jump backwards.
+    private property <int> target: !paused && Motion.smooth ? clamp(rpm,0,8000) : 0;
+    private property <float> speed;
+    private property <float> from-speed;
+    private property <duration> epoch;
+    private property <angle> origin;
+    // Integrate a 320 ms speed ramp analytically. No per-frame timers or
+    // Euler accumulation. Freeze at once when covered or the signal is lost.
+    private property <float> elapsed: speed > 0 ? (animation-tick() - epoch) / 1ms : 0;
+    private property <float> ramp: min(1,elapsed/320);
+    private property <float> current: from-speed + (speed - from-speed)*ramp;
+    private property <angle> rotation: origin + mod((speed*elapsed + (from-speed - speed)*160*ramp*(2 - ramp))/5000000,1)*360deg;
+    function sync-speed() {
+        let start = current;
+        origin = mod(rotation / 1deg,360) * 1deg;
+        epoch = animation-tick();
+        from-speed = target == 0 ? 0 : start;
+        speed = target;
+    }
+    init => {sync-speed();}
+    changed target => {sync-speed();}
+    in property <color> tone;
+    in property <float> lift;
+    in property <float> pointer;
+    in property <float> elevation;
+    private property <bool> spinning: target > 0;
+    // Only the impeller consumes the animation clock. Keep the complete
+    // instrument when stopped, and just the optical stack while spinning.
+    cache-rendering-hint: Motion.smooth && !spinning && lift == 0;
+    Rectangle {
+        width: 114%; height: self.width; y: -parent.height * 0.025;
+        background: @radial-gradient(circle,#02061196 42%,#02061100 69%);
+    }
+    Image {
+        source: Motion.smooth ? Motion.impeller() : @image-url("../../assets/icons/Blades.svg");
+        width: 100%; height: 100%;
+        transform-rotation: root.rotation;
+    }
+    Housing {
+        cache-rendering-hint: root.spinning && root.lift == 0;
+        tone: root.tone; lift: root.lift; pointer: root.pointer; elevation: root.elevation;
+    }
+    // The ring updates independently of the light and blade angle.
+    Rectangle {
+        private property <float> amount: clamp(root.duty,0,100) / 100;
+        animate amount {duration: root.paused ? 0ms : Motion.glide;}
+        cache-rendering-hint: root.spinning;
+        private property <int> ticks: ceil(72 * amount);
+        Path {
+            width: 100%; height: 100%; viewbox-width: 1000; viewbox-height: 1000;
+            commands: Motion.duty-ring(72); stroke-width: self.width * 0.017; stroke: #566378;
+        }
+        if self.ticks > 0: Path {
+            width: 100%; height: 100%; viewbox-width: 1000; viewbox-height: 1000;
+            commands: Motion.duty-ring(parent.ticks); stroke-width: self.width * 0.017; stroke: root.tone;
+        }
+    }
+}

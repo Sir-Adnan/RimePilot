@@ -1,10 +1,12 @@
-# Windows service and startup · 0.3.4
+# Windows service and startup
 
-Only the verified Acer PT515-51 can start fan and performance control. The [full installer](installation.md#upgrading-to-034) adds RimePilot Control on demand. The dashboard and tray stay at normal user rights. The ZIP uses a separate UAC approval for each full control session. The installed edition requires the service. Sensor-only access, battery policy and frame tracing keep their separate approval flows.
+In [0.3.5](releases/v0.3.5.md), **Auto on AC** starts control with the Default profile when sign-in conditions allow. **AutoPilot** is a separate, session-only choice. It can continue in the tray after you explicitly turn it on. Changing the sign-in option does not arm AutoPilot.
+
+Only the verified Acer PT515-51 can start fan and performance control. The [full installer](installation.md#upgrading-to-035) adds RimePilot Control on demand. The dashboard and tray stay at normal user rights. The ZIP uses a separate UAC approval for each full control session. The installed edition requires the service. Sensor-only access, battery policy and frame tracing keep their separate approval flows.
 
 ## First run
 
-Open the app normally. Check the detected model and select **Monitor only**, **Auto** or **Saved profile**. Auto is preselected when the control path is available and the initial conflict scan is clear. Start full control explicitly to apply it. Auto uses the same power and recovery checks as automatic startup. Use manual control for recovery. **Skip setup** leaves the current session in monitoring and preserves existing startup preferences.
+Open the app normally. Check the detected model and select **Monitor only**, **Default** or **Saved profile**. Default is preselected when the control path is available and the initial conflict scan is clear. Start full control explicitly to apply it. Default uses the same power and recovery checks as automatic startup. Use manual control for recovery. **Skip setup** leaves the current session in monitoring and preserves existing startup preferences.
 
 The portable ZIP keeps `RimePilot.portable` next to the executable. Extract it into a trusted folder. The marker selects the distribution, grants no privilege and cannot connect the portable binary to the installed service. The helper requires interactive Windows approval from the same user. The tray and dashboard run normally. Automatic sign-in control requires Full installation. Both editions share the same per-user preferences.
 
@@ -31,13 +33,19 @@ Choose an option and click **Save for sign-in**. This changes the current user's
 | Tray only | Start the tray without a dashboard or active controller. |
 | Auto on AC | Request control once if plugged in at sign-in. On battery, keep only the tray. |
 | Auto always | Request control once on AC or battery. |
-| Last on AC | When plugged in, try the last saved standard Eco or Balanced preset. Otherwise use Auto. On battery, keep only the tray. |
+| Last on AC | When plugged in, try the last saved standard Eco or Balanced preset. Otherwise use Default. On battery, keep only the tray. |
 
-**Last on AC** reads the permanent model profile. Temporary game overrides do not count. A missing preset, Turbo, a manual profile, conflicting mode flags, a custom curve for the selected mode or a nonstandard Eco clock cap leads to Auto. A storage error stops activation. The saved effect and zone colors survive later tray profile edits without applying them to the keyboard.
+**Last on AC** reads the permanent model profile. Temporary game overrides do not count. A missing preset, Turbo, a manual profile, conflicting mode flags, a custom curve for the selected mode or a nonstandard Eco clock cap leads to Default. A storage error stops activation. The saved effect and zone colors survive later tray profile edits without applying them to the keyboard.
+
+The service supports [graphics load hints](gaming.md#activity-and-graphics) from the resident host for an active Adaptive session. Only aggregate percentages and a video flag reach the service. Hints expire after five seconds and are cleared when the session ends, the requested rule changes or Windows resumes. The service still applies its own power and temperature checks. Install matching app and service builds for this feature.
+
+For [AutoPilot priority](gaming.md#autopilot-priority), Standard keeps the earlier command format. Only controllers advertising `priority` accept the new adaptive request with a guard value and a priority ID. The controller maps the ID to fixed timing windows. Nonstandard timing never applies to game rules. Older services require Standard when Adaptive power is enabled.
+
+The optional [keyboard timer](gaming.md#display-and-lighting) uses a separate boolean request from the host. The helper independently checks its keyboard capability, the active adaptive session and known battery power before temporarily requesting 30 seconds. Expiry after 12 seconds without renewal initiates restoration on the next power check. The saved keyboard preference does not change. Brightness and display mode changes stay in the interactive standard-user process.
 
 The resident host matches the exact executable, fixed arguments and [current user's Run entry](../crates/app/src/login.rs). A command-line flag alone cannot opt in. Startup requires an available tray and an eligible device. Windows Startup Apps policy may block launch. There is no background retry or service discovery timer. Power changes after sign-in do not start a second session.
 
-Automatic activation checks the sensor layout, known power source, competing tools and pending recovery. A failed check leaves control off. Resolve the cause and use manual activation to recover. The service starts with normal GPU clocks and Turbo off. The two Auto options leave fan speed to firmware. It skips keyboard effects and custom curves at startup. Saved settings are not overwritten on sign-in. Later edits save the current session's settings. Keep other hardware managers disabled, as detection cannot cover every tool or later launch.
+Automatic activation checks the sensor layout, known power source, competing tools and pending recovery. A failed check leaves control off. Resolve the cause and use manual activation to recover. The service starts with normal GPU clocks and Turbo off. The two Auto startup options select Default and leave fan speed to firmware. AutoPilot is a separate switch for the current session. It skips keyboard effects and custom curves at startup. Saved settings are not overwritten on sign-in. Later edits save the current session's settings. Keep other hardware managers disabled, as detection cannot cover every tool or later launch.
 
 ## Local validation
 

@@ -1,0 +1,55 @@
+import { Ink, Label, Motion, Symbol } from "../components/components.slint";
+import { Gaming } from "pilot-state.slint";
+import { Heat } from "../components/instruments.slint";
+
+// Power policy is shown in SmartHeader. This row always shows measured
+// cooling, including in Preview. No inferred speeds or policy targets.
+export component PilotLive inherits Rectangle {
+    in property <Heat> heat;
+    in property <bool> fa;
+    in property <bool> fallback;
+    in property <bool> split;
+    private property <bool> preview: Gaming.mode == 1;
+    private property <bool> rising: split && Gaming.cooling.ends-with("-rise");
+    private property <bool> hot: split && Gaming.cooling.ends-with("-hot");
+    private property <color> tone: preview ? Ink.dim : fallback || hot ? Ink.rose : rising ? Ink.gold : Ink.sage;
+    animate tone {duration: Motion.fast;}
+    height: 94px;
+    Rectangle {
+        width: parent.width - 6px; height: 24px; y: 0px;
+        Symbol {width: 16px; x: root.fa ? parent.width - self.width : 0; tone: root.tone; source: @image-url("../../assets/icons/Fan.svg");}
+        Label {
+            x: root.fa ? 0 : 23px; width: parent.width - 23px; font-size: 12px; font-weight: 600;
+            horizontal-alignment: root.fa ? right : left; color: root.tone;
+            text: root.preview ? (root.fa ? "دادهٔ واقعی · پیش‌نمایش فن‌ها را تغییر نمی‌دهد" : "Live readings · Preview leaves the fans unchanged") :
+                root.fallback ? (root.fa ? "کنترل موقت فن‌ها با لپ‌تاپ است" : "Laptop managing fans · Waiting for sensors") :
+                root.split ? Gaming.fan-label(root.fa) : (root.fa ? "خنک‌سازی · طبق تنظیمات فعلی" : "Cooling · Following your fan settings");
+        }
+    }
+    for name[i] in ["CPU","GPU"]: Rectangle {
+        private property <int> temp: i==0 ? root.heat.cpu : root.heat.gpu;
+        private property <int> rpm: i==0 ? root.heat.cpu-rpm : root.heat.gpu-rpm;
+        private property <color> accent: i==0 ? Ink.gold : Ink.rose;
+        width: (parent.width - 8px)/2; height: 54px; y: 28px;
+        x: (i==0)==root.fa ? parent.width - self.width : 0;
+        border-radius: 10px;
+        background: @linear-gradient(root.fa ? 260deg : 100deg,accent.with-alpha(0.095),accent.with-alpha(0.026));
+        Label {x: root.fa ? parent.width - 46px : 10px; width: 36px; height: 42px;
+            color:parent.accent; font-size: 12px; font-weight:600; text:name; horizontal-alignment:root.fa ? right : left;}
+        Label {width: 54px; height: 42px; x: root.fa ? parent.width - 100px : 46px;
+            text: Ink.reading(parent.temp,true); color:Ink.white; font-weight:600; font-size:15px; horizontal-alignment:center;}
+        Label {x:root.fa ? 9px : 102px; width:parent.width - 111px; height:42px;
+            text:parent.rpm < 0 ? "— RPM" : parent.rpm + " RPM"; color:Ink.soft; font-size:12px;
+            horizontal-alignment:root.fa ? left : right;}
+        // A missing reading has no scale. Zero RPM remains a valid reading.
+        if temp >= 0: Rectangle {
+            width: parent.width - 20px; height: 3px; y: 41px; border-radius:2px; background:Ink.edge;
+            Rectangle {
+                height: 3px; border-radius:2px; background:accent;
+                width:parent.width * clamp(temp,0,100)/100;
+                x:root.fa ? parent.width - self.width : 0px;
+                animate width {duration:Motion.glide; easing:ease-out;}
+            }
+        }
+    }
+}

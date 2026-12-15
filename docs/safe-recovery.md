@@ -8,11 +8,11 @@ The [Windows service](windows-service.md) uses the same controller and journal. 
 
 In Slint choose **End control** in Overview or the device panel and confirm. This keeps the dashboard open. Tray **Exit** also ends control. Hiding or minimizing the window keeps the helper and any active curve running.
 
-In the development build, intentional parking can close the dashboard process while the host maintains control. A crash or broken dashboard pipe outside that handoff ends control. If the helper disconnects while parked, check the tray status and reopen the dashboard for the reason. A lost connection alone cannot confirm fan or power settings.
+Intentional parking can close the dashboard process while the host maintains control. A crash or broken dashboard pipe outside that handoff ends control. If the helper disconnects while parked, check the tray status and reopen the dashboard for the reason. A lost connection alone cannot confirm fan or power settings.
 
 | Last confirmed selection | What the helper tries to do when control ends |
 | --- | --- |
-| Manual Auto, Max or Custom | Leave the selected fan modes in place. To hand both groups back explicitly, choose **Auto** before ending control. |
+| Manual Auto, Max or Custom | Leave the selected fan modes in place. To hand both groups back explicitly, choose **Default** before ending control. |
 | Balanced | Hand both groups to firmware Auto. |
 | Eco | Hand both groups to Auto, release RimePilot's clock limit and switch back from its Eco power plan. A different plan selected outside the app stays active. |
 | Turbo applied by RimePilot | Clear the Turbo flag and LED, request Normal GPU speed and return the fans to Auto. |
@@ -25,6 +25,8 @@ Profile transitions check the expected mode of the CPU fan and both GPU fans ind
 ## If something goes wrong
 
 - **Sensor interruption** during Balanced or Eco switches both groups to Auto. Two consecutive valid CPU and GPU temperature samples are required to restart the curve. Readings come from the device adapter. The Windows GPU display fallback never drives cooling.
+- **AutoPilot power transitions** between Eco and Balanced preserve cooling history and pending sensor recovery. Resume discards old samples, including in a temporary session started after sign-in. The independent cooling indicator clears during firmware fallback.
+- **Repeated zero RPM** ends the active AutoPilot control session and requests normal recovery. For each supported fan commanded at 35% duty or more, the service allows four seconds for spin-up and checks RPM at most once per four seconds. Three consecutive valid zero readings on the same fan are required. Positive, missing or invalid readings interrupt the count. A lower command, sensor fallback, resume or a gap over eight seconds resets the check. The two GPU fans are checked separately. RPM is not a percentage of commanded duty. This check cannot diagnose a mechanical failure.
 - **Connection lost** means the dashboard has no confirmation of the hardware state. Check temperatures, fan behavior and the Windows power plan. A surviving helper attempts cleanup on pipe loss, a failed response or 15 missed one-second checks.
 - **Interrupted session cleaned up** means an approved connection ran pending cleanup only. Check the readings and choose **Enable full control** again when ready to apply preferences.
 - **Recovery incomplete** means at least one operation or its record could not be confirmed. Check the device before another attempt. The helper retains outstanding work for the next approved connection. Avoid running multiple fan utilities together.

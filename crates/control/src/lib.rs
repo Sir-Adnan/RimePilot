@@ -1,5 +1,10 @@
 //! Resident, standard-user control engine. No window handle or Slint event loop.
 //! Only the service or an approved portable helper owns hardware writes.
+pub mod activity;
+mod decisions;
+pub use decisions::Decisions;
+mod display;
+pub use display::{Plan as DisplayPlan, Policy as DisplayPolicy};
 mod engine;
 pub mod foreground;
 mod hotkeys;
@@ -37,10 +42,13 @@ enum Event {
     Preset(usize),
     Connect(Access),
     Request(Value),
+    Park,
     Snapshot,
     Resume,
     Wake,
     Match(u64, i32),
+    Activity(u64, activity::Reading),
+    Panel(u64, [&'static str; 2]),
     Shortcut(u32, usize),
     End,
 }
@@ -61,11 +69,12 @@ pub struct Endpoint {
     deliver: Arc<dyn Fn(Value) -> bool + Send + Sync>,
     closed: Arc<AtomicBool>,
     events: OnceLock<SyncSender<Event>>,
+    finished: OnceLock<std::sync::Mutex<Receiver<()>>>,
 }
 
 impl Endpoint {
     pub fn new(deliver: impl Fn(Value) -> bool + Send + Sync + 'static) -> Self {
-        Self { deliver: Arc::new(deliver), closed: Arc::default(), events: OnceLock::new() }
+        Self { deliver: Arc::new(deliver), closed: Arc::default(), events: OnceLock::new(), finished: OnceLock::new() }
     }
 
     // One writer (the dashboard reader). Resume and shutdown can race with it.
@@ -99,6 +108,8 @@ impl Endpoint {
                 return false;
             }
             let deliver = self.deliver.clone();
+            let (done, finished) = mpsc::channel();
+            let _ = self.finished.set(std::sync::Mutex::new(finished));
             if std::thread::Builder::new()
                 .name("control-session".into())
                 .spawn(move || {
@@ -117,6 +128,7 @@ impl Endpoint {
                             )
                         },
                     );
+                    let _ = done.send(());
                 })
                 .is_err()
             {
@@ -135,6 +147,12 @@ impl Endpoint {
     /// Ask an existing worker for a fresh view. Never starts the helper.
     pub fn snapshot(&self) -> bool {
         self.try_active(Event::Snapshot)
+    }
+
+    /// Best effort only. A saturated queue leaves normal delivery enabled
+    /// and the host still discards any in-flight dashboard packets.
+    pub fn park_renderer(&self) {
+        self.try_active(Event::Park);
     }
 
     fn try_active(&self, event: Event) -> bool {
@@ -168,6 +186,10 @@ impl Endpoint {
 impl Drop for Endpoint {
     fn drop(&mut self) {
         self.close();
+        // Keep the desktop process alive while owned panel changes unwind.
+        if let Some(Ok(rx)) = self.finished.get_mut().map(std::sync::Mutex::get_mut) {
+            let _ = rx.recv_timeout(std::time::Duration::from_millis(2300));
+        }
     }
 }
 

@@ -1,0 +1,169 @@
+import { Ink, Label, Action, Symbol, Motion } from "../components/components.slint";
+import { Gaming } from "pilot-state.slint";
+import { PilotLive } from "pilot-live.slint";
+import { Heat } from "../components/instruments.slint";
+
+export component PilotPriority inherits Rectangle {
+    in property <bool> fa;
+    in property <bool> editable;
+    height: 126px;
+    private property <int> hover: -1;
+    private property <int> selected: editable && hover >= 0 ? hover : Gaming.priority;
+    private property <string> seconds: "\{Gaming.delay(selected, false)}";
+    private property <string> quiet: "\{Gaming.delay(selected, true)}";
+    private property <string> hint: !Gaming.battery ? (fa ? "برای تنظیم اولویت، مدیریت تطبیقی توان را روشن کنید." : "Enable Adaptive power to use a priority.") :
+        fa ? "با برق، پس از " + seconds + " ثانیه کار سنگین، متعادل و پس از " + quiet + " ثانیه کار سبک و خنک، اقتصادی." :
+        "On AC, use Balanced after " + seconds + "s of heavy load or Eco after " + quiet + "s of cool, light use.";
+    Rectangle {
+        y:0; height:parent.height - 10px; border-radius:14px;
+        background: @linear-gradient(root.fa ? 265deg : 95deg,Ink.gold.with-alpha(0.05),Ink.panel);
+        border-width:1px; border-color:Ink.edge;
+        Symbol {width:17px; tone:Ink.gold; x:root.fa ? parent.width - 31px : 14px; y:12px; source:@image-url("../../assets/icons/Tune.svg");}
+        Label {x:root.fa ? 153px : 39px; y:8px; height:24px; width:parent.width - 192px; horizontal-alignment:root.fa ? right : left;
+            color:Ink.white; font-size:14px; font-weight:600; text:root.fa ? "اولویت اتوپایلوت" : "AutoPilot priority";}
+        Label {x:root.fa ? 14px : parent.width - 150px; y:9px; height:22px; width:136px; horizontal-alignment:root.fa ? left : right;
+            font-size:11px; color:Ink.dim; text: !root.editable ? (root.fa ? "توقف برای ویرایش" : "Stop to edit") : (root.fa ? "بیرون از بازی" : "Outside game rules");}
+        Rectangle {
+            y:38px; height:36px; width:parent.width - 26px; border-radius:10px; background:Ink.canvas;
+            private property <length> step: (self.width - 6px)/3;
+            private property <int> slot: Gaming.priority == 0 ? 1 : Gaming.priority == 1 ? 0 : 2;
+            Rectangle {
+                x:3px + (root.fa ? 2 - parent.slot : parent.slot)*parent.step; width:parent.step; height:30px;
+                border-radius:8px; background:Gaming.battery ? Ink.tint : Ink.edge;
+                animate x { duration:Motion.glide; easing:cubic-bezier(0.18,0.83,0.25,1); }
+            }
+            for id[i] in [1,0,2]: Action {
+                width:parent.step; x:3px + (root.fa ? 2 - i : i)*self.width; height:30px;
+                available: root.editable && Gaming.battery;
+                opacity: Gaming.battery && (self.available || Gaming.priority==id) ? 1 : 0.64;
+                foreground: Gaming.priority==id && Gaming.battery ? Ink.gold : Ink.soft;
+                with-icon: self.width > 129px;
+                glyph: i==0 ? @image-url("../../assets/icons/Eco.svg") : i==1 ? @image-url("../../assets/icons/Balance.svg") : @image-url("../../assets/icons/Gauge.svg");
+                label: root.fa ? ["کم‌مصرف","عادی","پاسخ سریع"][i] : ["Efficiency","Standard","Responsive"][i];
+                description: self.label + (Gaming.priority==id ? (root.fa ? " · انتخاب شده" : " · Selected") : "");
+                changed hovered => {
+                    if self.hovered { root.hover=id; } else if root.hover==id {root.hover=-1;}
+                }
+                hit => {Gaming.prefer(id);}
+            }
+        }
+        Label {y:76px; height:36px; width:parent.width - 30px; color:Ink.soft; font-size:12px; wrap:word-wrap;
+            horizontal-alignment:root.fa ? right : left; text:root.hint;}
+    }
+}
+
+export component PilotSummary inherits Rectangle {
+    in property <Heat> heat;
+    in property <bool> fa;
+    in property <bool> independent;
+    in property <bool> fallback;
+    in property <string> charge;
+    in property <string> source-label;
+    private property <bool> open;
+    private property <int> pinned: 0;
+    private property <int> over: -1;
+    private property <int> current: over >= 0 ? over : pinned;
+    private property <float> reveal: open && Gaming.decisions.length>0 ? 1 : 0;
+    animate reveal {duration:Motion.glide; easing:cubic-bezier(0.2,0.8,0.24,1);}
+    changed visible => {if !self.visible { open=false; pinned=0; over=-1; }}
+    private property <bool> preview: Gaming.mode == 1;
+    private property <bool> split: independent && !fallback && !preview;
+    private property <bool> dim: Gaming.battery && mod(Gaming.display-mask,2)==1;
+    private property <bool> rate: Gaming.battery && mod(floor(Gaming.display-mask/2),2)==1;
+    private property <bool> keys: Gaming.battery && Gaming.display-mask>=4;
+    private property <string> brightness: dim ? Gaming.brightness-state : "off";
+    private property <string> refresh: rate ? Gaming.refresh-state : "off";
+    private property <string> panel: !dim ? refresh : !rate || refresh==brightness ? brightness : "mixed";
+    private property <string> keyboard: keys ? Gaming.keyboard-state : "off";
+    in property <string> cpu;
+    in property <string> ram;
+    in property <string> profile;
+    private property <string> power: Gaming.power-label(profile,fa);
+    private property <string> fan: preview ? (fa ? "پیش‌نمایش" : "Preview") :
+        fallback ? (fa ? "خودکار" : "Auto") : split ? (fa ? "مستقل" : "Split") : (fa ? "پایه" : "Base");
+    pure function state(code:string) -> string {
+        code=="off" ? (fa ? "خاموش" : "Off") :
+        code=="mixed" ? (fa ? "ترکیبی" : "Mixed") :
+        code=="suggest" ? (fa ? "پیشنهاد" : "Suggested") :
+        code=="manual" ? (fa ? "دستی" : "Manual") :
+        code=="active" ? (fa ? "فعال" : "Active") :
+        code=="protected" ? (fa ? "مکث" : "Paused") :
+        code=="unchanged" ? (fa ? "بدون تغییر" : "Unchanged") :
+        code=="unavailable" ? (fa ? "ناموجود" : "Unavailable") :
+        (fa ? "انتظار" : "Waiting")
+    }
+    private property <[string]> titles: fa ? ["توان","فن‌ها","باتری","نمایشگر","کیبورد"] : ["Power","Cooling","Battery","Display","Keyboard"];
+    private property <[string]> values: [power,fan,charge,state(panel),state(keyboard)];
+    private property <string> detail:
+        current==0 ? source-label + "    ·    CPU  " + cpu + "    ·    RAM  " + ram +
+            (Gaming.peak>0 ? (fa ? "    ·    دمای بالاتر  \u{200e}" : "    ·    Peak  ") + Gaming.peak + "°C" : "") :
+        current==1 ? (preview ? (fa ? "پیش‌نمایش دور فن‌ها را تغییر نمی‌دهد." : "Preview leaves fan speeds unchanged.") :
+            fallback ? (fa ? "کنترل فن‌ها با لپ‌تاپ است تا دماها پایدار شوند." : "The laptop controls cooling until sensor readings stabilize.") :
+            split ? Gaming.fan-help(fa) : (fa ? "تنظیمات فعلی فن حفظ می‌شود." : "Following your existing fan settings.")) :
+        current==2 ? source-label + (fa ? "  ·  سقف شارژ با اتوپایلوت تغییر نمی‌کند." : "  ·  AutoPilot leaves charge limits unchanged.") :
+        current==3 ? (fa ? "روشنایی · " : "Brightness · ") + state(brightness) + (fa ? "     نرخ نوسازی · " : "     Refresh rate · ") + state(refresh) :
+        keys ? (fa ? "خاموشی پس از ۳۰ ثانیه بی‌کاری · " : "30-second idle timeout · ") + state(keyboard) :
+        (fa ? "کنترل نور کیبورد اختیاری است." : "Keyboard timeout is optional under Display & lighting.");
+    height: 164px + readings.height + reveal * (Gaming.decisions.length*34px + 32px);
+    background: Ink.panel; border-radius:15px; border-color:Ink.edge; border-width:1px;
+    Rectangle {
+        width:parent.width - 16px; y:8px; height:76px;
+        private property <length> step: self.width/5;
+        Rectangle {
+            x:(root.fa ? 4 - root.current : root.current)*parent.step + 1px;
+            width:parent.step - 2px; border-radius:10px; background:Ink.gold.with-alpha(0.085);
+            animate x {duration:Motion.fast; easing:ease-out;}
+        }
+        for title[i] in root.titles: Action {
+            width:parent.step; x:(root.fa ? 4 - i : i)*self.width;
+            custom-content:true; background:transparent;
+            description:title + " · " + root.values[i];
+            private property <color> tone: root.current==i ? Ink.gold :
+                (i==3 && root.panel=="unavailable") || (i==4 && root.keyboard=="unavailable") ? Ink.rose : Ink.dim;
+            animate tone {duration:Motion.fast;}
+            Symbol {width:18px; y:8px; tone:parent.tone; source:
+                i==0 ? @image-url("../../assets/icons/Gauge.svg") : i==1 ? @image-url("../../assets/icons/Fan.svg") :
+                i==2 ? @image-url("../../assets/icons/Battery.svg") : i==3 ? @image-url("../../assets/icons/Laptop.svg") :
+                @image-url("../../assets/icons/Keyboard.svg");}
+            Label {y:28px; height:18px; font-size:11px; text:title; color:parent.tone;}
+            Label {y:46px; width:parent.width - 4px; horizontal-alignment:center; height:21px;
+                font-size:parent.width<95px ? 11px : 12px; font-weight:600; color:Ink.white; text:root.values[i];}
+            changed hovered => {if self.hovered { root.over=i; } else if root.over==i {root.over=-1;}}
+            hit => {root.pinned=i;}
+        }
+    }
+    Label { y:85px; height:36px; width:parent.width - 32px; font-size:12px; color:Ink.soft; text:root.detail;
+        horizontal-alignment:root.fa ? right : left; wrap:word-wrap; }
+    readings := PilotLive {
+        y:122px; width:parent.width - 26px; fa:root.fa; heat:root.heat;
+        split:root.split; fallback:root.fallback;
+    }
+    Rectangle { y:122px + readings.height; height:1phx; width:parent.width - 26px; background:Ink.edge; }
+    Action {
+        y:124px + readings.height; height:38px; width:parent.width - 8px;
+        available: Gaming.decisions.length>0; custom-content:true;
+        description: root.fa ? "تاریخچهٔ تصمیم‌های توان" : "Power decisions";
+        hit => {root.open=!root.open;}
+        Symbol {width:16px; x:root.fa ? parent.width - 29px : 13px; tone:Ink.gold; source:@image-url("../../assets/icons/Pulse.svg");}
+        Label {x:root.fa ? 46px : 38px; width:parent.width - 84px; horizontal-alignment:root.fa ? right : left;
+            font-size:13px; font-weight:600; color:Ink.gold; text:parent.description + "   ·   " + Gaming.decisions.length;}
+        Symbol {width:16px; x:root.fa ? 12px : parent.width - 28px; tone:Ink.gold; source:@image-url("../../assets/icons/Down.svg");
+            transform-rotation:root.reveal*180deg;}
+    }
+    if reveal>0: Rectangle {
+        y:164px + readings.height; height:parent.height - self.y; width:parent.width - 28px; clip:true; opacity:root.reveal;
+        Label {y:0; height:23px; width:parent.width; font-size:11px; horizontal-alignment:root.fa ? right : left;
+            text:root.fa ? "زمان از آغاز نشست · حداکثر ۸ تغییر اخیر" : "Elapsed since start   /   Last 8 changes"; }
+        for row[i] in Gaming.decisions: Rectangle {
+            y:24px + 34px*i; height:34px;
+            private property <color> tone: row.code=="thermal" ? Ink.rose : i==0 ? Ink.sage : Ink.dim;
+            Rectangle {width:1phx; height:parent.height; x:root.fa ? parent.width - 8px : 8px; background:Ink.edge;}
+            Rectangle {width:7px; height:7px; x:root.fa ? parent.width - 11px : 5px; border-radius:4px; background:parent.tone;}
+            Label {x:root.fa ? parent.width - 80px : 20px; width:60px; horizontal-alignment:root.fa ? right : left; font-size:12px; text:row.elapsed; color:parent.tone;}
+            Label {x:root.fa ? parent.width - 193px : 92px; width:101px; font-size:12px; font-weight:600; color:Ink.white;
+                horizontal-alignment:root.fa ? right : left; text:Gaming.outcome(row.code,root.fa);}
+            Label {x:root.fa ? 0px : 196px; width:parent.width - 196px; font-size:12px; wrap:word-wrap;
+                horizontal-alignment:root.fa ? right : left; text:Gaming.why(row.code,root.fa);}
+        }
+    }
+}

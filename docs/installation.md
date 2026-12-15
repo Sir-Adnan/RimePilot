@@ -1,8 +1,12 @@
 # Installation
 
-## Upgrading to 0.3.4
+## Upgrading to 0.3.5
 
-This version moves from per-user installation to a machine-wide MSI.
+The [0.3.5 installer](releases/v0.3.5.md) upgrades a machine-wide 0.3.4 installation in place. Back up `%APPDATA%\RimePilot`, end control and exit the tray before running the new MSI under the original installing account. Keep **Windows service** selected for sign-in control. The installer does not enable AutoPilot. Check the saved startup choice separately. A different MSI with the same version requires uninstalling the local candidate first.
+
+When the MSI recognizes a machine-wide upgrade it opens the standard **Welcome** dialog and migrates the installed features. Use **Next** and keep the existing feature selections. The bilingual checkboxes appear on a clean installation.
+
+## Clean setup and older per-user installs
 
 1. For the one-time move from a per-user installation, disable **Start at sign-in**, undo any optional button remap, end control and exit the tray. Back up `%APPDATA%\RimePilot`. Remove the earlier per-user MSI in Windows Settings → Apps before continuing. Windows Installer [cannot perform a major upgrade across installation contexts](https://learn.microsoft.com/en-us/windows/win32/msi/major-upgrades). The new MSI checks for the current user's earlier installer entry.
 2. Run the verified x64 MSI from your normal account and approve installation. Full setup defaults to the dashboard, Start menu, shared desktop shortcut and demand-start Windows service. Either optional feature can be omitted. The target is `%ProgramFiles%\RimePilot`. Select English or Persian on the first setup screen. This supplies a default for users without saved language preferences. Progress, maintenance and completion screens remain in English. Setup does not remap keys, change startup preferences or start control.
@@ -11,14 +15,14 @@ This version moves from per-user installation to a machine-wide MSI.
 
 ## Requirements
 
-RimePilot 0.3.4 targets x64 Windows 10 and 11. The native Slint desktop uses the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe) and a working graphics driver. If OpenGL is unavailable, try `RimePilot.exe --skia` for Direct3D.
+RimePilot 0.3.5 targets x64 Windows 10 and 11. The native Slint desktop uses the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe) and a working graphics driver. If OpenGL is unavailable, try `RimePilot.exe --skia` for Direct3D.
 
 [Check model support](device-support.md) before enabling hardware control. Only the exact Acer Predator PT515-51 profile can request gaming control. [Charge limits](battery-care.md#firmware-limit) require a separate check on eligible models.
 
 ## Install
 
-1. Download the [Windows installer](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.4/RimePilot-0.3.4-x64.msi) or the [portable ZIP](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.4/RimePilot-0.3.4-x64.zip) and [SHA256SUMS.txt](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.4/SHA256SUMS.txt).
-2. In your downloads folder run `Get-FileHash .\RimePilot-0.3.4-x64.msi` or change the extension to `.zip`. Compare the SHA-256 with the corresponding entry. This release is unsigned. Hashes check file integrity against the release. They cannot establish publisher identity. Windows may show an unknown publisher warning.
+1. Download the [Windows installer](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.5/RimePilot-0.3.5-x64.msi) or the [portable ZIP](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.5/RimePilot-0.3.5-x64.zip) and [SHA256SUMS.txt](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.5/SHA256SUMS.txt).
+2. In your downloads folder run `Get-FileHash .\RimePilot-0.3.5-x64.msi` or change the extension to `.zip`. Compare the SHA-256 with the corresponding entry. This release is unsigned. Hashes check file integrity against the release. They cannot establish publisher identity. Windows may show an unknown publisher warning.
 3. Run the MSI as the intended user, then open RimePilot from Start. For portable use, extract the ZIP to a trusted location, keep `RimePilot.portable` alongside `RimePilot.exe` and open the executable normally. Exit any other copy from the tray first. Both builds keep preferences in your user profile.
 
 ## Coming from PredatorSense

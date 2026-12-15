@@ -33,7 +33,11 @@ fn light(x: f32, y: f32) -> f32 {
     let diffuse = ((0.28 * normal.0 + 0.6 * normal.1 + 0.75) / len).max(0.);
     let specular = ((-0.25 * normal.0 + 0.25 * normal.1 + 0.935) / len).clamp(0., 1.).powi(24);
     let occlusion = ((r - 0.2) * 5.).clamp(0., 1.) * ((0.86 - r) * 14.).clamp(0., 1.);
-    0.08 + occlusion * (0.39 * diffuse + 0.36 * specular + 0.12 * u)
+    // A rolled lip catches a thin highlight. Attenuate the underside
+    // where each vane passes under its neighbour, before supersampling.
+    let lip = (1. - ((u - 0.925) * 16.).abs()).max(0.).powi(2);
+    let shadow = 1. - 0.44 * (1. - u).powi(5);
+    (0.067 + occlusion * shadow * (0.43 * diffuse + 0.43 * specular + 0.12 * u + 0.32 * lip)).min(1.)
 }
 
 pub fn bake() -> Vec<u8> {

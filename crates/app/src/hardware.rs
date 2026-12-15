@@ -218,13 +218,26 @@ impl Bridge {
                 "کنترل به تأیید مدل دستگاه و چیدمان حسگرها نیاز دارد.",
             )
         };
-        let note = if live && page != 5 { format!("{note}  ·  {}", current(&self.state)) } else { note.to_string() };
+        let note = if live && page != 5 {
+            let profile = match current(&self.state) {
+                "auto" => t("Default", "پیش‌فرض"),
+                "balanced" => t("Balanced", "متعادل"),
+                "eco" => t("Eco", "اقتصادی"),
+                "turbo" => t("Turbo", "توربو"),
+                _ => t("Manual", "دستی"),
+            };
+            format!("{note}  ·  {profile}")
+        } else {
+            note.to_string()
+        };
         let bios =
             info["bios"].as_str().filter(|s| !s.is_empty()).map_or(String::new(), |s| format!("   ·   BIOS {s}"));
         if page == 4 {
             compatibility::populate(ui, &self.device, &self.caps, &self.probe, live);
         }
         ui.set_workspace(WorkspaceData {
+            smart_cooling: live && self.state["smart"] == true,
+            independent_cooling: live && self.state["independent"] == true && self.state["fallback"] != true,
             via_service: live && self.caps["service"] == true,
             profile: current(&self.state).into(),
             fallback: self.state["fallback"] == true,

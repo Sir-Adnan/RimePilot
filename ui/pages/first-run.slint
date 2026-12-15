@@ -107,7 +107,7 @@ export component FirstRun inherits FocusScope {
             Selector {
                 y: 190px; fa: root.fa;
                 icons: [@image-url("../../assets/icons/Pulse.svg"), @image-url("../../assets/icons/Auto.svg"), @image-url("../../assets/icons/Tune.svg")];
-                names: root.fa ? ["فقط پایش", "خودکار", "ذخیره‌شده"] : ["Monitor only", "Auto", "Saved profile"];
+                names: root.fa ? ["فقط پایش", "پیش‌فرض", "ذخیره‌شده"] : ["Monitor only", "Default", "Saved profile"];
                 selection: root.profile; limit: root.allowed ? 2 : 0; select(i) => {root.selected=i;}
             }
             Label {
@@ -133,8 +133,8 @@ export component FirstRun inherits FocusScope {
                     : root.login < 0 ? (root.fa ? "تنظیم ورود در اختیار نسخهٔ دیگری است یا در دسترس نیست." : "Startup is unavailable or managed by another copy.")
                     : root.portable ? (root.fa ? "کنترل خودکار به سرویس نسخهٔ نصبی نیاز دارد. قبل از جابه‌جایی فایل، اجرای خودکار را خاموش کنید." : "Automatic control requires the installed service. Turn off tray startup before moving this folder.")
                     : root.startup == 4 ? start-mode.last-hint
-                    : root.startup == 3 ? (root.fa ? "در هر ورود حتی با باتری، کنترل خودکار در پس‌زمینه فعال می‌شود." : "Enable Auto control in the tray at every sign-in, even on battery.")
-                    : root.startup == 2 ? (root.fa ? "فقط اگر هنگام ورود شارژر متصل باشد کنترل خودکار فعال می‌شود." : "Start in the tray. Enable Auto control only if plugged in at sign-in.")
+                    : root.startup == 3 ? (root.fa ? "در هر ورود حتی با باتری، کنترل خودکار در پس‌زمینه فعال می‌شود." : "Start with Default in the tray at every sign-in, even on battery.")
+                    : root.startup == 2 ? (root.fa ? "فقط اگر هنگام ورود شارژر متصل باشد کنترل خودکار فعال می‌شود." : "Start in the tray. Start with Default only if plugged in at sign-in.")
                     : root.startup == 1 ? (root.fa ? "برنامه کنار ساعت آماده است. کنترل را خودتان شروع کنید." : "Open in the tray. Start control yourself when needed.")
                     : (root.fa ? "برنامه فقط وقتی خودتان آن را باز کنید اجرا می‌شود." : "Launch manually. You can change this later in Settings.");
             }

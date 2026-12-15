@@ -59,6 +59,10 @@ pub fn session_notice(reason: &str, fa: bool) -> Option<&'static str> {
             "Device error · Control stopped after cleanup. Check temperatures.",
             "خطای دستگاه · کنترل پس از بازیابی متوقف شد. دما را بررسی کنید.",
         ),
+        "fan-rpm" => (
+            "Repeated zero RPM · Control ended. Check the fans and temperatures.",
+            "دور فن چند بار صفر بود · کنترل پایان یافت. فن‌ها و دما را بررسی کنید.",
+        ),
         "fan-unconfirmed" => (
             "Fan mode not confirmed · Returned to Auto. Check all three fans.",
             "حالت فن تأیید نشد · بازگشت به خودکار انجام شد. هر سه فن را بررسی کنید.",

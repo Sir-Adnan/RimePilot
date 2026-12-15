@@ -13,11 +13,13 @@
 //!   on `Settings::eco_curve`.
 //!
 //! With none of them on, the user's own fan modes and GPU level apply.
+//! `AutoPilot` can decouple Eco/Balanced power from cooling for the session.
+//! Each group then uses the greater demand at its own filtered temperature.
 //!
 //! Writes are skipped when the firmware already holds the value: some settings react to a
 //! redundant write (see `Controller::set_misc`).
 
-use crate::fan_curve::{FanCurve, FanTrack};
+use crate::fan_curve::{FanCurve, FanResponse, FanTrack};
 use crate::protocol::{
     byte, check, coolboost_set_input, decode_coolboost, decode_duty, decode_fan_mode, decode_kb_timeout,
     decode_lcd_overdrive, decode_misc, decode_rgb, decode_sensor, decode_turbo_led, decode_usb_charge, decode_win_key,
@@ -28,7 +30,9 @@ use crate::protocol::{
     TURBO_LED_ID, TURBO_LED_OFF, TURBO_LED_ON, USB_CHARGE_FLOORS, USB_CHARGE_GET, VALID_TEMP_C,
 };
 use crate::settings::Settings;
+use rimepilot_core::cooling::{Response, Trend};
 use std::fmt;
+use std::time::Instant;
 
 /// Everything a controller operation can fail with.
 #[derive(Clone, Debug, PartialEq)]
@@ -324,6 +328,23 @@ pub(crate) struct CurveSample {
     /// Require two consecutive complete samples before re-entering Custom.
     ready: bool,
     pub pair: Option<[u16; 2]>,
+    pub trends: [Trend; 2],
+}
+
+impl CurveSample {
+    pub fn signal(self) -> &'static str {
+        use Response::{Holding, Rising, Sustained};
+        match self.trends.map(|t| t.response) {
+            [Rising, Rising] => "both-rise",
+            [Rising, _] => "cpu-rise",
+            [_, Rising] => "gpu-rise",
+            [Sustained, Sustained] => "both-hot",
+            [Sustained, _] => "cpu-hot",
+            [_, Sustained] => "gpu-hot",
+            [Holding, _] | [_, Holding] => "holding",
+            _ => "",
+        }
+    }
 }
 
 /// The user's settings plus everything needed to put them on the hardware.
@@ -345,8 +366,8 @@ pub struct Controller<B: Backend> {
     pub(crate) sample: CurveSample,
     /// Optional faster response to rising heat, scoped to this controller.
     pub(crate) smart_cooling: bool,
-    /// A thermal power reduction keeps the Balanced fan response and track history.
-    pub(crate) thermal_eco: bool,
+    /// Session only. Never saved with either power profile.
+    pub(crate) independent_cooling: bool,
     /// Curve state per fan group (smoothed temperature, current speed).
     pub tracks: [FanTrack; 2],
 }
@@ -364,18 +385,18 @@ impl<B: Backend> Controller<B> {
             curve_fell_back_to_auto: false,
             sample: CurveSample::default(),
             smart_cooling: false,
-            thermal_eco: false,
+            independent_cooling: false,
             tracks: Default::default(),
         }
     }
 
-    /// Fan curve of the active Balanced/Eco mode (Turbo overrides both).
+    /// Profile curve before `AutoPilot` combines the two cooling demands.
     pub fn active_curve(&self) -> Option<&FanCurve> {
         if self.settings.turbo {
             None
-        } else if self.settings.eco && !self.thermal_eco {
+        } else if self.settings.eco {
             Some(&self.settings.eco_curve)
-        } else if self.settings.balanced || self.settings.eco {
+        } else if self.settings.balanced {
             Some(&self.settings.balanced_curve)
         } else {
             None
@@ -705,11 +726,8 @@ impl<B: Backend> Controller<B> {
         let mhz = self.settings.eco_gpu_mhz;
         let note = self.limiter.set_eco(on, mhz)?;
         let saved = (self.tracks, self.curve_fell_back_to_auto, self.sample);
-        if on && !(self.thermal_eco && self.settings.balanced) {
-            let c = if self.thermal_eco { &self.settings.balanced_curve } else { &self.settings.eco_curve }.clone();
-            self.prime(&c);
-        }
-        let r = self.update(part::TURBO | part::FANS | part::GPU, |s| {
+        let parts = self.profile_parts(on, true);
+        let r = self.update(parts, |s| {
             s.eco = on;
             if on {
                 s.turbo = false;
@@ -738,11 +756,8 @@ impl<B: Backend> Controller<B> {
         }
         let released = if on { self.release_eco()? } else { false };
         let saved = (self.tracks, self.curve_fell_back_to_auto, self.sample);
-        if on {
-            let c = self.settings.balanced_curve.clone();
-            self.prime(&c);
-        }
-        let r = self.update(part::TURBO | part::FANS | part::GPU, |s| {
+        let parts = self.profile_parts(on, false);
+        let r = self.update(parts, |s| {
             s.balanced = on;
             if on {
                 s.eco = false;
@@ -777,20 +792,49 @@ impl<B: Backend> Controller<B> {
             .filter(|t| VALID_TEMP_C.contains(t))
     }
 
+    /// Reuse this tick's curve readings. A failed read must stay missing.
+    pub(crate) fn adaptive_pair(&self) -> Option<[u16; 2]> {
+        if self.active_curve().is_some() {
+            return self.sample.pair;
+        }
+        Some([self.group_temp(FanGroup::Cpu)?, self.group_temp(FanGroup::Gpu)?])
+    }
+
     pub(crate) fn reset_curve_samples(&mut self) {
-        self.sample.ready = false;
+        self.sample = CurveSample::default();
         self.tracks = Default::default();
+    }
+
+    /// Power-only transitions preserve the last fan commands, smoothing history
+    /// and any pending sensor recovery. No fresh firmware writes to the fans.
+    fn profile_parts(&mut self, on: bool, eco: bool) -> u16 {
+        if on && self.independent_cooling && self.active_curve().is_some() {
+            return part::GPU;
+        }
+        if on {
+            self.prime(eco);
+        }
+        part::TURBO | part::FANS | part::GPU
+    }
+
+    fn response(settings: &Settings, independent: bool, eco: bool) -> FanResponse<'_> {
+        if independent {
+            FanResponse::independent(&settings.eco_curve, &settings.balanced_curve)
+        } else {
+            FanResponse::single(if eco { &settings.eco_curve } else { &settings.balanced_curve })
+        }
     }
 
     /// Start a curve from the current temperatures (no smoothing history yet). Falls back to
     /// Auto (`curve_fell_back_to_auto`) when a temperature is unreadable.
-    fn prime(&mut self, curve: &FanCurve) {
+    fn prime(&mut self, eco: bool) {
         self.reset_curve_samples();
         // Switching curves (including an AC transition during a game) must
         // never turn one good sample into authorization to leave fallback.
         if self.curve_fell_back_to_auto {
             return;
         }
+        let response = Self::response(&self.settings, self.independent_cooling, eco);
         let mut missing = false;
         for g in FanGroup::ALL {
             if !self.caps.has_group(g) {
@@ -798,7 +842,7 @@ impl<B: Backend> Controller<B> {
             }
             match self.group_temp(g) {
                 Some(t) => {
-                    self.tracks[g.index()].step(curve, f32::from(t));
+                    self.tracks[g.index()].respond(response, f32::from(t), self.smart_cooling);
                 }
                 None => missing = true,
             }
@@ -830,47 +874,57 @@ impl<B: Backend> Controller<B> {
     /// # Errors
     /// A firmware or WMI failure (`Error::Hw`, `Error::Wmi`); the curve state is left as it was.
     pub fn curve_tick(&mut self) -> Result<Option<String>> {
-        let saved = (self.tracks, self.curve_fell_back_to_auto);
-        let r = self.advance_curve();
+        self.tick_fans(Instant::now()).map(|changed| changed.then(|| self.curve_status()))
+    }
+
+    // The resident service publishes structured state and needs no status string.
+    pub(crate) fn tick_fans(&mut self, now: Instant) -> Result<bool> {
+        let saved = (self.tracks, self.curve_fell_back_to_auto, self.sample);
+        let r = self.advance_curve(now);
         if r.is_err() {
-            (self.tracks, self.curve_fell_back_to_auto) = saved;
+            (self.tracks, self.curve_fell_back_to_auto, self.sample) = saved;
         }
         r
     }
 
     /// One curve step for `curve_tick`: read the temperatures, step the tracks, write changes.
-    fn advance_curve(&mut self) -> Result<Option<String>> {
+    fn advance_curve(&mut self, now: Instant) -> Result<bool> {
         self.sample.pair = None;
-        let Some(curve) = self.active_curve().cloned() else { return Ok(None) };
+        if self.active_curve().is_none() {
+            return Ok(false);
+        }
         let groups = FanGroup::ALL.map(|g| self.caps.has_group(g));
         let temps = FanGroup::ALL.map(|g| if groups[g.index()] { self.group_temp(g) } else { None });
         if let [Some(cpu), Some(gpu)] = temps {
             self.sample.pair = Some([cpu, gpu]);
         }
         if groups.into_iter().zip(temps).any(|(present, temp)| present && temp.is_none()) {
-            self.sample.ready = false;
+            self.sample = CurveSample::default();
             if self.curve_fell_back_to_auto {
-                return Ok(None);
+                return Ok(false);
             }
             // Fail safe: hand the fans back to the firmware.
             self.curve_fell_back_to_auto = true;
             self.apply(part::FANS)?;
-            return Ok(Some(self.curve_status()));
+            return Ok(true);
         }
         let was_auto = self.curve_fell_back_to_auto;
         if was_auto {
             if !self.sample.ready {
                 self.sample.ready = true;
-                return Ok(None);
+                return Ok(false);
             }
             // Never reuse a pre-outage temperature or speed as the first target.
             self.tracks = Default::default();
         }
         self.curve_fell_back_to_auto = false;
         let before = self.tracks.map(|t| t.pct());
-        for (track, temp) in self.tracks.iter_mut().zip(temps) {
+        let response = Self::response(&self.settings, self.independent_cooling, self.settings.eco);
+        for ((track, trend), temp) in self.tracks.iter_mut().zip(&mut self.sample.trends).zip(temps) {
             if let Some(t) = temp {
-                track.follow(&curve, f32::from(t), self.smart_cooling);
+                let floor = if self.independent_cooling { trend.observe(now, t) } else { None };
+                let hold = self.independent_cooling && trend.response == Response::Holding;
+                track.control(response, f32::from(t), self.smart_cooling, floor, hold);
             }
         }
         let after = self.tracks.map(|t| t.pct());
@@ -884,7 +938,7 @@ impl<B: Backend> Controller<B> {
                 }
             }
         }
-        Ok((was_auto || before != after).then(|| self.curve_status()))
+        Ok(was_auto || before != after)
     }
 
     /// Flip Eco; returns the new state and the limiter's note.
@@ -898,8 +952,8 @@ impl<B: Backend> Controller<B> {
 
     /// Start the active Balanced/Eco curve from current temperatures (start-up from settings).
     pub fn prime_mode_curve(&mut self) {
-        if let Some(c) = self.active_curve().cloned() {
-            self.prime(&c);
+        if self.active_curve().is_some() {
+            self.prime(self.settings.eco);
         }
     }
 
@@ -1120,6 +1174,29 @@ impl<B: Backend> Controller<B> {
         self.update(part::BOOT_ANIMATION, |s| s.boot_animation = on)
     }
 
+    pub(crate) fn current_timeout(&self) -> Result<(u8, u8)> {
+        if !self.caps.kb_timeout {
+            return Err(Error::NotPresent("Backlight timeout"));
+        }
+        let (level, seconds) = query(&self.hw, Method::ApgeGetFunction, KB_TIMEOUT_GET, decode_kb_timeout)?;
+        if level > KB_MAX_BRIGHTNESS || !KB_TIMEOUTS.contains(&seconds) {
+            return Err(Error::Range("backlight timeout"));
+        }
+        Ok((level, seconds))
+    }
+
+    // A temporary timeout must never enter Settings or overwrite a hotkey brightness.
+    pub(crate) fn temporary_timeout(&self, expected: u8, target: u8) -> Result<bool> {
+        let (level, current) = self.current_timeout()?;
+        if current != expected || !KB_TIMEOUTS.contains(&target) {
+            return Ok(false);
+        }
+        if current != target {
+            exec(&self.hw, Method::ApgeSetFunction, kb_timeout_set_input(level, target))?;
+        }
+        Ok(self.current_timeout()?.1 == target)
+    }
+
     /// `secs` must be one of `KB_TIMEOUTS`.
     ///
     /// # Errors
@@ -1264,6 +1341,15 @@ impl<B: Backend> Controller<B> {
             .iter()
             .map(|&s| (s, query(&self.hw, Method::GetGamingSysInfo, s.input(), decode_sensor).ok()))
             .collect()
+    }
+
+    pub(crate) fn rpm(&self, sensor: Sensor) -> Option<u16> {
+        if !self.caps.sensors.contains(&sensor) || sensor.is_temp() {
+            return None;
+        }
+        query(&self.hw, Method::GetGamingSysInfo, sensor.input(), decode_sensor)
+            .ok()
+            .filter(|&rpm| rpm <= crate::protocol::MAX_FAN_RPM)
     }
 
     /// Duty cycle (%) of a fan sensor, if the firmware reports it.

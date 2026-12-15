@@ -47,17 +47,30 @@ export component Profiles inherits Rectangle {
     changed monitor => {root.over=-1;}
     callback shortcut(int);
     callback choose(int);
+    callback rules();
+    callback cooling();
     callback explain(string);
     private property <int> over: -1;
+    private property <int> focused: -1;
+    private property <int> guide: over >= 0 ? over : focused;
+    private property <bool> pilot: Gaming.mode == 2;
+    private property <bool> split: pilot && data.live && data.independent-cooling && !data.fallback;
+    private property <string> cooling-help: Gaming.fan-help(fa);
+    private property <string> pilot-help:
+        Gaming.damaged ? (fa ? "فایل قوانین آسیب دیده است" : "Repair the rules file before starting AutoPilot") :
+        !data.live ? (fa ? "ابتدا کنترل دستگاه را فعال کنید" : "Enable full control to use AutoPilot") :
+        data.profile == "turbo" ? (fa ? "ابتدا از توربو خارج شوید" : "Leave Turbo before starting AutoPilot") :
+        pilot ? (fa ? "خاموش کردن و بازگشت به پروفایل قبلی" : "Turn off to restore your previous profile") :
+        Gaming.battery ? (fa ? "روی باتری اقتصادی، با برق بر اساس دما و بار کاری" : "Eco on battery · Adapts to load and heat on AC") :
+        (fa ? "تغییر پروفایل فقط برای بازی‌های ثبت‌شده" : "Switch only for games in your rules");
     private property <length> inset: clamp(self.width * 0.028, 22px, 44px);
     private property <[string]> hints: fa ?
-        ["کنترل هر دو گروه فن با لپ‌تاپ", "منحنی کم‌مصرف و محدودیت توان", "تعادل دما و صدای فن", "حداکثر عملکرد با برق و شارژ کافی"] :
-        ["Firmware controls both fan groups", "Power limits and an efficient fan curve", "Balance fan noise and temperature", "Peak performance on AC power"];
-    private property <[string]> names: fa ? ["خودکار","اقتصادی","متعادل","توربو"] : ["Auto","Eco","Balanced","Turbo"];
-    private property <[string]> modes: ["auto","eco","balanced","turbo"];
+        ["خود لپ‌تاپ سرعت فن‌ها را تنظیم می‌کند", "کاهش توان پردازنده و گرافیک برای شارژدهی بیشتر", "تنظیم فن بر اساس دما بدون محدودیت توان اقتصادی", "حداکثر دور فن با برق و شارژ کافی"] :
+        ["Your laptop manages fan speed", "Limit CPU boost and GPU speed to save power", "Temperature-based fans without Eco limits", "Maximum fans and GPU boost · AC required"];
+    private property <[string]> names: fa ? ["پیش‌فرض","اقتصادی","متعادل","توربو"] : ["Default","Eco","Balanced","Turbo"];
     private property <[color]> tones: [#8dcfff, #71eab6, #ffcb87, #ff9187];
     private property <int> active: !data.live ? -1 : data.profile == "turbo" ? 3 : data.profile == "balanced" ? 2 : data.profile == "eco" ? 1 : data.profile == "auto" ? 0 : -1;
-    private property <int> focus-mode: over >= 0 ? over : active;
+    private property <int> focus-mode: guide >= 0 ? guide : active;
     private property <color> accent: focus-mode >= 0 ? tones[focus-mode] : Ink.light ? #b7a4ff : Ink.gold;
     animate accent { duration: Motion.glide; }
     background: #101522; clip: true; border-radius: 17px;
@@ -78,9 +91,26 @@ export component Profiles inherits Rectangle {
         animate y {duration: Motion.fast; easing:ease-out;}
         data: root.data; fa: root.fa;
     }
+    fans := Action {
+        private property <color> tone: Gaming.cooling.ends-with("-hot") ? #ffb698 :
+            Gaming.cooling.ends-with("-rise") ? #ffda98 : Gaming.after-game ? #89efcf : #bce8ff;
+        animate tone { duration: Motion.glide; easing:ease-out; }
+        visible: root.split;
+        available: root.split;
+        width: 196px; height: 30px; border-radius: 15px;
+        x: root.fa ? root.inset : parent.width - self.width - root.inset;
+        y: parent.height * 0.45 - self.height / 2 - (self.hovered && Motion.smooth ? 2px : 0px);
+        animate y { duration: Motion.fast; easing: ease-out; }
+        background: self.hovered ? #243849fa : #0c1422eb;
+        border-color: tone.with-alpha(self.hovered || self.focused ? 0.86 : 0.29); border-width: 1px;
+        foreground: tone; with-icon:true; icon-size:16px; glyph:@image-url("../../assets/icons/Fan.svg");
+        label: Gaming.fan-label(root.fa);
+        description: self.label + " · " + root.cooling-help + (root.fa ? " · تنظیم خنک‌سازی" : " · Open Cooling");
+        hit => {root.cooling();}
+    }
     Rectangle {
         x: root.fa ? parent.width - self.width - root.inset : root.inset;
-        width: clamp(parent.width * 0.395, 391px, 510px);
+        width: clamp(parent.width * 0.46, 425px, 540px);
         if Ink.gaming: Image {
             width: 22px; height: self.width; y: parent.height * 0.155 - self.height/2;
             x: root.fa ? parent.width - self.width : 0px;
@@ -97,7 +127,12 @@ export component Profiles inherits Rectangle {
         Label {
             width: parent.width - (Ink.gaming ? 27px : 17px); x: root.fa ? 0 : parent.width - self.width;
             y: parent.height * 0.155 - 10px; height: 20px;
-            text: root.monitor ? (root.fa ? "پایش ویندوز" : "WINDOWS TELEMETRY") : root.fa ? "حالت عملکرد" : "PERFORMANCE MODE";
+            text: root.monitor ? (root.fa ? "پایش ویندوز" : "WINDOWS TELEMETRY") :
+                root.pilot && Gaming.activity != "" ? (root.fa ? "اتوپایلوت · " : "AUTOPILOT   /   ") + Gaming.activity-title(root.fa) :
+                root.split ? (root.fa ? "اتوپایلوت · تنظیم توان" : "AUTOPILOT   /   POWER") :
+                root.pilot ? (root.fa ? "انتخاب هوشمند · اتوپایلوت" : "AUTOPILOT   /   ACTIVE PROFILE") :
+                Gaming.mode == 1 ? (root.fa ? "پیش‌نمایش · بدون تغییر" : "PREVIEW   /   ACTIVE PROFILE") :
+                root.fa ? "حالت عملکرد" : "PERFORMANCE MODE";
             color: root.accent; font-size: root.fa ? 13px : 11px; font-weight: 600;
             letter-spacing: root.fa ? 0px : 1.8px; horizontal-alignment: root.fa ? right : left;
         }
@@ -119,11 +154,15 @@ export component Profiles inherits Rectangle {
                 : badge.hovered && root.data.can-enable ? (root.fa ? "داشبورد بدون دسترسی مدیر اجرا می‌شود" : "The dashboard runs without administrator access")
                 : root.monitor ? (root.fa ? "فقط پایش · بدون تغییر تنظیمات دستگاه" : "Read only  ·  Hardware settings stay unchanged")
                 : root.data.fallback ? (root.fa ? "فن خودکار  ·  در انتظار دمای پایدار" : "Fans on Auto  ·  Waiting for stable readings")
-                : root.over < 0 && Gaming.mode == 2 && Gaming.reason == "thermal" ? (root.fa ? "کنترل دما · منحنی فن متعادل" : "Thermal guard  ·  Balanced fans")
-                : root.over < 0 && Gaming.mode == 2 && Gaming.reason == "power" ? (root.fa ? "باتری یا محدودیت برق" : "Battery or power limit")
-                : root.over < 0 && Gaming.mode == 2 && Gaming.reason == "reconnecting" ? (root.fa ? "در انتظار برق پایدار" : "Waiting for stable AC")
-                : root.over < 0 && Gaming.mode == 2 && Gaming.reason != "" && Gaming.matched >= 0 && Gaming.matched < Gaming.rules.length ?
-                    (root.fa ? "پروفایل بازی  ·  " : "Game profile  ·  ") + Gaming.rules[Gaming.matched].name
+                : root.split && (fans.hovered || (fans.focused && root.over < 0 && !tune.hovered && !pilot-switch.hovered)) ? root.cooling-help
+                : pilot-switch.hovered || (pilot-switch.focused && root.over < 0 && !tune.hovered) ? root.pilot-help
+                : tune.hovered || (tune.focused && root.over < 0) ? (root.fa ? "تنظیم قوانین بازی و باتری در صفحهٔ عملکرد" : "Customize battery and game rules in Performance")
+                : root.guide == 3 && !root.turbo-ready ? (root.fa ? "توربو به برق و شارژ کافی نیاز دارد" : "Turbo needs AC power and sufficient charge")
+                : root.guide >= 0 && root.pilot ? (root.fa ? "انتخاب دستی اتوپایلوت را متوقف می‌کند" : "Selecting a profile turns off AutoPilot")
+                : root.guide >= 0 ? root.hints[root.guide]
+                : Gaming.pause-reason == 2 ? (root.fa ? "اتوپایلوت متوقف شد · خطای کنترل را بررسی کنید" : "AutoPilot paused · Check control status")
+                : root.pilot ? Gaming.current-reason(root.fa)
+                : Gaming.mode == 1 ? (root.fa ? "پیش‌نمایش · " : "Preview · ") + Gaming.current-reason(root.fa)
                 : root.focus-mode >= 0 ? root.hints[root.focus-mode]
                 : root.data.live ? (root.fa ? "تنظیم جداگانهٔ فن‌ها و گرافیک" : "Individual fan and GPU settings")
                 : root.data.observing ? (root.fa ? "پایش حسگرها بدون تغییر تنظیمات" : "Sensor access active  ·  Read only")
@@ -155,7 +194,7 @@ export component Profiles inherits Rectangle {
                     x: root.fa ? parent.width - self.width - 4px - offset : 4px + offset;
                     height: parent.height - 6px; border-radius: 8px;
                     private property <bool> allowed: root.data.live && !root.data.busy && root.data.entries.length > i && root.data.entries[i].enabled && (i != 3 || root.turbo-ready);
-                    private property <float> emphasis: root.active == i || tap.has-hover ? 1 : 0;
+                    private property <float> emphasis: root.active == i || tap.has-hover || key.has-focus ? 1 : 0;
                     animate emphasis {duration:Motion.fast; easing:ease-out;}
                     private property <color> button-ink: root.tones[i].mix(#c3cfdf,emphasis);
                     accessible-role: button; accessible-label: root.names[i] + "  " + root.hints[i];
@@ -186,6 +225,7 @@ export component Profiles inherits Rectangle {
                         else if (!root.data.busy) {root.explain(i == 3 && !root.turbo-ready ? (root.fa ? "برق و شارژ کافی لازم است" : "Turbo needs AC power and sufficient charge") : (root.fa ? "پشتیبانی نمی‌شود" : "Unavailable on this device"));}
                     }
                     key := FocusScope {
+                        changed has-focus => {if self.has-focus {root.focused=i;} else if root.focused==i {root.focused=-1;}}
                         key-pressed(e) => {
                             if (e.text == Key.Return || e.text == " ") {parent.select-mode(); return accept;}
                             return reject;
@@ -198,6 +238,48 @@ export component Profiles inherits Rectangle {
                     }
                 }
             }
+        }
+    }
+    Rectangle {
+        visible: !root.monitor;
+        width: 196px; height: clamp(parent.height * 0.23, 34px, 44px);
+        x: root.fa ? root.inset : parent.width - self.width - root.inset;
+        y: parent.height * 0.795 - self.height / 2;
+        border-color: root.pilot ? #70e7c277 : #ffffff33; border-width: 1px;
+        border-radius: 11px; background: #0b1120eb;
+        pilot-switch := Action {
+            width: 150px; height: parent.height - 4px; x: root.fa ? 44px : 2px;
+            custom-content: true; available: !root.data.busy;
+            description: (root.fa ? "اتوپایلوت" : "AutoPilot") + " · " + root.pilot-help;
+            background: self.hovered ? #ffffff12 : transparent;
+            Label {
+                x: root.fa ? 53px : 5px; width: 92px; font-size:14px; font-weight:600;
+                color: root.pilot ? #80efcd : #e0e7fa; text: root.fa ? "اتوپایلوت" : "AutoPilot";
+            }
+            Rectangle {
+                width: 34px; height: 19px; x: root.fa ? 10px : parent.width - 44px;
+                border-radius: 10px; background: root.pilot ? #78e5c1 : #48546b;
+                animate background { duration: Motion.glide; }
+                Rectangle {
+                    width: 13px; height: 13px; border-radius: 7px;
+                    x: root.pilot != root.fa ? 18px : 3px;
+                    background: root.pilot ? #09251d : #e2e7f5;
+                    animate x { duration: Motion.glide; easing: ease-out; }
+                }
+            }
+            hit => {
+                if root.pilot { Gaming.switch-mode(0); }
+                else if !root.data.live || root.data.profile == "turbo" || Gaming.damaged { root.explain(root.pilot-help); }
+                else { Gaming.switch-mode(2); }
+            }
+        }
+        Rectangle {x: root.fa ? 42px : 153px; width:1px; height:18px; background:#ffffff30;}
+        tune := Action {
+            width: 38px; height: parent.height - 4px; x: root.fa ? 2px : parent.width - 40px;
+            description: root.fa ? "تنظیم اتوپایلوت" : "AutoPilot settings";
+            with-icon:true; glyph:@image-url("../../assets/icons/Tune.svg"); foreground:#d2def5;
+            background:self.hovered ? #ffffff16 : transparent;
+            hit => { root.rules(); }
         }
     }
 }

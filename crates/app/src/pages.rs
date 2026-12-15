@@ -257,26 +257,6 @@ impl View<'_> {
                 }
             }
             2 => {
-                let names = [t("Auto", "خودکار"), eco, balanced, turbo, t("Manual", "دستی")];
-                let keys = ["auto", "eco", "balanced", "turbo", "manual"];
-                if self.live {
-                    let modes: Vec<_> = keys.iter().enumerate().filter(|(_, key)| supported(c, key)).collect();
-                    p.select(
-                        "mode",
-                        t("Power profile", "حالت عملکرد"),
-                        t("Turbo requires AC power and adequate charge.", "توربو به اتصال برق و شارژ کافی نیاز دارد."),
-                        &modes.iter().map(|(i, _)| names[*i]).collect::<Vec<_>>(),
-                        &modes.iter().map(|(_, k)| json!(k)).collect::<Vec<_>>(),
-                        &json!(current(s)),
-                    );
-                } else {
-                    p.row(
-                        t("Power profiles", "حالت‌های عملکرد"),
-                        t("Auto   /   Eco   /   Balanced   /   Turbo", "خودکار   /   اقتصادی   /   متعادل   /   توربو"),
-                        t("Control required", "نیازمند کنترل"),
-                        false,
-                    );
-                }
                 let oc = t("GPU overclock", "اورکلاک گرافیک");
                 if self.live && c["oc"] == true {
                     p.select(
@@ -315,10 +295,10 @@ impl View<'_> {
                     if self.games.len() < 32 && ["balanced", "eco", "turbo"].contains(&s["mode"].as_str().unwrap_or(""))
                     {
                         p.field(
-                            t("Save game profile", "ذخیرهٔ پروفایل بازی"),
+                            t("Save manual preset", "ذخیرهٔ انتخاب دستی"),
                             t(
-                                "Game name · saves the active profile for manual selection",
-                                "نام بازی · ذخیرهٔ حالت فعال برای انتخاب دستی",
+                                "Name this shortcut. AutoPilot uses game rules above.",
+                                "نام میان‌بر را بنویسید. قوانین اتوپایلوت در بالای صفحه‌اند.",
                             ),
                             t("Save", "ذخیره"),
                             "",

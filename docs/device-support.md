@@ -15,7 +15,7 @@ When `--inspect` is used, the entire window stays read-only for hardware. A fail
 
 ## Model catalog
 
-RimePilot 0.3.4 has 39 [exact profiles](../crates/hardware/src/device/catalog.rs). Each uses a built-in ID for game rules and battery history. Only the original PT515-51 has a gaming controller. The other 38 are tested with synthetic identity fixtures. Physical behavior on those machines remains unverified. The battery check has its own independent allowlist.
+RimePilot 0.3.5 has 39 [exact profiles](../crates/hardware/src/device/catalog.rs). Each uses a built-in ID for game rules and battery history. Only the original PT515-51 has a gaming controller. The other 38 are tested with synthetic identity fixtures. Physical behavior on those machines remains unverified. The battery check has its own independent allowlist.
 
 | Series | Product codes | Current path |
 | --- | --- | --- |

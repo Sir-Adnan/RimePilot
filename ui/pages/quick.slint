@@ -114,7 +114,7 @@ export component QuickPanel inherits Rectangle {
         for key[i] in ["auto","eco","balanced","turbo"]: Action {
             width: (parent.width - 15px)/4;
             x: (self.width + 5px) * (root.fa ? 3 - i : i);
-            label: root.fa ? ["خودکار","اقتصادی","متعادل","توربو"][i] : ["Auto","Eco","Balanced","Turbo"][i];
+            label: root.fa ? ["پیش‌فرض","اقتصادی","متعادل","توربو"][i] : ["Default","Eco","Balanced","Turbo"][i];
             available: !root.state.busy && i < root.state.entries.length && root.state.entries[i].enabled && (i != 3 || root.turbo-ready);
             filled: key == root.state.profile;
             primary: true;

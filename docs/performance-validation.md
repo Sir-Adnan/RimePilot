@@ -1,6 +1,176 @@
 # Native performance validation
 
-These measurements follow the [roadmap](roadmap.md). The phase 9.2, 9.5 and 9.6 checks use approved hardware sessions. Earlier results below cover the [Slint desktop](native.md) in read-only monitoring mode.
+See the [roadmap](roadmap.md) for remaining field work. The renderer checks below are isolated from hardware control. The [installed session](#installed-pt515-51-session) used the previous 0.3.5 candidate and the same service binary.
+
+## Phase 10.10 Fan rendering
+
+The 0.3.5 release uses FemtoVG to rotate one shared blade image. The comparison build adds the same diagnostic switch to the prior renderer. In both builds, `-Fans` overrides only the two Overview illustrations and RPM labels (2460 / 3480 RPM, 41 / 58% duty). The window labels this input as simulated. No game, hardware session or fan edit is involved.
+
+```powershell
+./scripts/test-motion.ps1 -BuildFolder phase1010 -Natural -RequireGpuWave -Seconds 10 -Fans
+./scripts/test-motion.ps1 -BuildFolder phase1010 -Natural -RequireGpuWave -Seconds 10
+./scripts/test-tray.ps1 -BuildFolder phase1010 -Cycles 12
+```
+
+Use your own release folder name. Keep the pointer outside the window. The fan test measures the isolated dashboard after four seconds of warmup. Frame intervals span the renderer probe, including startup. GPU is the busiest measured engine, CPU is normalized across logical processors and private working set excludes GPU memory. Throughput is renderer submissions per second, not a game's FPS or a guarantee of displayed frames.
+
+Dashboard SHA-256 values
+
+- Reference with probe — `71AB96FC775E357FB29F527C1EC3FC2C7669B4B7C76ED449B44CD74E24923736`
+- Release — `30EBC2FDD14E41CB75AB211DDA950D364EA2B3DCF1F38B6A4A6160558E2AB1BA`
+
+Three short AC runs per build, Pearl and Smooth, with no compiler running during the measured intervals. Order was reference, release, release, reference, reference, release. Values are simple means of the per-run statistics, except for the private memory range.
+
+| Dashboard | CPU | Busiest GPU engine | Private MiB | Submissions/s | Median render stage | P99 interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reference | 3.815% | 6.634% | 64.39–64.76 | 143.00 | 2.163 ms | 11.668 ms |
+| 0.3.5 | 2.937% | 8.603% | 48.15–64.05 | 143.25 | 1.380 ms | 11.859 ms |
+
+CPU fell by about 23% while the busiest GPU engine rose by 1.97 percentage points. The shorter render stage did not improve P99 frame intervals consistently. One low memory sample makes the private working set inconclusive. A separate 10-second natural run without the RPM fixture logged 326 intervals including entry animation and deliberate idle gaps. No energy, game performance or 165 Hz result is implied.
+
+Across 12 isolated parking cycles the host ended with the same handle count, +0.082 MiB private working set and +0.152 MiB committed memory. These cycles overlapped compilation. They exercise lifecycle behavior and cannot rule out a long-term leak. Reattachment, Quick panel, window placement and simulated resume passed. The final MSI and portable ZIP were extracted and compared against the release executables without replacing the installed candidate.
+
+## Phase 10.9 Local candidate
+
+Use the phase 10.8 development binary for the immediate comparison. Keep the pointer away from both windows. A quiet dashboard intentionally skips frames. Count submissions in the natural run, then compare frame intervals separately with the same pointer replay.
+
+```powershell
+foreach ($build in 'phase108','phase109') {
+    ./scripts/test-motion.ps1 -BuildFolder $build -Seconds 12 -RequireGpuWave -Natural
+}
+./scripts/compare-resources.ps1 -Baseline phase108 -Candidate phase109 -States Open -Rounds 2 -Seconds 14 -Raw
+./scripts/compare-motion.ps1 -Baseline phase108 -Candidate phase109 -Replay -Blocks 1 -Seconds 6
+./scripts/test-tray.ps1 -BuildFolder phase109 -Cycles 24
+```
+
+The two chart layouts now use one distance-based transition. Unattended advances take 125–420 ms. Hover retains a 480 ms glide, and inspecting a sample disables movement under the pointer. Chart history keeps eight-byte clock labels inline. Only the selected label needs a Slint string. While fully covered by a matched game, the HUD and preview reuse CPU and RAM readings without formatting a memory caption or reading power for that caption. The controller keeps its own power checks.
+
+### Monitoring and Smooth motion
+
+On AC, two 14-second open dashboard runs per build used the same Windows system and FemtoVG renderer. The local candidate dashboard SHA-256 was `D6DF65494EB6D0D47AAA4300AACDCBDA2FB5E4D1F8244A348744B95D2255EAC4`.
+
+| Open dashboard | CPU | Busiest GPU engine | Mean private memory | Peak commit |
+| --- | ---: | ---: | ---: | ---: |
+| 10.8 | 0.842% | 1.832% | 66.66 MiB | 130.80 MiB |
+| 10.9 | 0.659% | 1.362% | 66.58 MiB | 131.07 MiB |
+
+The quiet 12-second probe counted 576 frame intervals in 10.8 and 380 in 10.9. Intentional idle gaps are included. In a separate six-second pointer replay with two runs per build, mean renderer throughput was 143.30 and 143.54 frames/s respectively. Mean P99 intervals were 11.688 and 10.949 ms. These are short monitoring-only checks on a single machine. Moving fans and real games need separate measurements.
+
+Across 24 isolated open, minimize, restore and park cycles, the first and last parked host samples both showed 169 handles and 1.953 MiB private working set. Committed private memory changed by −0.043 MiB. The cycle test overlapped compilation and does not rule out long-term leaks.
+
+### Upgrade check
+
+On the PT515-51, the local unsigned MSI upgraded the machine-wide 0.3.4 installation under the original account. Windows Installer returned 0. One 0.3.5 product entry remained. Both installed binaries matched their candidate hashes. The verification script confirmed the owner, demand start, required privileges and standard-user access. The service remained stopped before activation. Both shortcuts, all eleven saved preference files and the Auto on AC registration were preserved. The check did not include a new sign-in or a downgrade.
+
+### Live AutoPilot measurements
+
+Use [measure-session.ps1](../scripts/measure-session.ps1) only after the operator starts the installed app and approves control. Check the selected mode visually. Measure the open and parked states separately with the same power source and no compiler running. Reopening the dashboard changes the process group. The sampler rejects process replacement, CPU counter resets and power-source changes. CPU is normalized to the logical processor count for each process. Private memory excludes graphics allocations.
+
+```powershell
+./scripts/measure-session.ps1 -IncludeService -Seconds 30 -Raw
+./scripts/measure-session.ps1 -IncludeService -Seconds 120 -GameProcessId 1234 -Raw
+```
+
+Use the second command with the PID of a game already running. It checks the lifetime of that process without including it in RimePilot's totals. It cannot verify focus, scene content, frame rate or AutoPilot state. Do not infer gaming costs from synthetic cover or monitoring-only numbers.
+
+### Installed PT515-51 session
+
+The operator confirmed **Control active** and **AutoPilot** without another UAC prompt after the upgrade. Windows reported AC. The dashboard used Smooth, Pearl and a five-minute history. The first observation mixed window states and was discarded. The same host and service processes continued across the following observations. On both returns a new responsive dashboard received the reattach flag. Process counters cannot confirm the exact decision shown by AutoPilot or actual fan duty.
+
+| Window state | Seconds | Group CPU | Service CPU | Mean private MiB | Peak commit MiB | Handle change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tray | 45.35 | 0.011% | 0.011% | 4.00 | 5.44 | +2 |
+| Overview | 35.75 | 3.660% | 0.004% | 67.89 | 124.66 | −6 |
+| Overview | 25.30 | 3.514% | 0.005% | 68.36 | 125.75 | −6 |
+| Tray | 100.59 | 0.003% | 0.001% | 4.13 | 5.55 | +4 |
+
+In the open samples, the dashboard alone accounted for 3.657% and 3.504% CPU. Busiest GPU engine use was 6.357% and 6.379%. GPU counters were absent while parked. The first and second tray intervals ended with 396 and 390 handles, respectively. Neither showed sustained growth in private commit. Repeat over hours and under a real game before drawing conclusions about memory leaks or gameplay. Profile rotating fan rendering separately from service CPU.
+
+## Phase 10.8 Performance and stability
+
+The [paired check](../scripts/compare-resources.ps1) launches isolated Smooth inspection sessions in alternating order per state. Use different executable hashes, the same power source and no background builds. It reports the mean of the per-run CPU, busiest GPU engine and private working set values. If a GPU counter is missing in any run, that group's GPU value stays blank. Peak commit and maximum handle change use the largest value across runs. Keep the full JSON to inspect individual measurements.
+
+```powershell
+$r = ./scripts/compare-resources.ps1 -Baseline phase99 -Candidate phase108 -Seconds 8 -Rounds 2 -Raw
+$r | ConvertTo-Json -Depth 10 | Set-Content target/perf108-resource.json
+./scripts/compare-resources.ps1 -Baseline phase99 -Candidate phase108 -States Open,Covered -Seconds 20 -Rounds 1 -Raw
+$m = ./scripts/compare-motion.ps1 -Baseline phase99 -Candidate phase108 -Seconds 6 -Replay -Blocks 1
+$m | ConvertTo-Json -Depth 10 | Set-Content target/perf108-motion.json
+./scripts/test-tray.ps1 -BuildFolder phase108 -Cycles 12
+./scripts/test-reattach.ps1 -BuildFolder phase108
+cargo test --locked -p rimepilot-control parked_activity_stress
+cargo test --locked -p rimepilot-hardware extended_trace
+```
+
+### Paired measurements
+
+Windows 10.0.26300 reported AC and 12 logical processors. Both builds used FemtoVG and Smooth. The binaries identify as 0.3.4, so use SHA-256 to distinguish the release baseline (`CAD1310D153F0999C69424AB887C87378A3ECF7A9DEB4BF65F9474332D53C513`) from the development build (`72204C72A7F9AC2A76BD0CE24CF3E524917A81D519AD00AFE8E4C9116A7525F0`).
+
+| Two 8 s runs per build | CPU % | Busiest GPU engine % | Mean private MiB | Peak commit MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Tray · 0.3.4 | 0 | unavailable | 1.87 | 2.59 |
+| Tray · 10.8 | 0 | unavailable | 1.90 | 2.61 |
+| Open · 0.3.4 | 0.886 | 2.000 | 66.66 | 130.57 |
+| Open · 10.8 | 0.982 | 2.094 | 66.62 | 130.72 |
+| Simulated cover · 0.3.4 | 0.667 | 1.380 | 65.96 | 131.88 |
+| Simulated cover · 10.8 | 0.016 | 0 | 66.03 | 129.96 |
+
+The baseline covered runs differed markedly at 0 and 1.334% CPU. The two open ranges overlap. Zero values can reflect counter resolution. These measurements exclude AutoPilot, the service and actual games.
+
+One additional 20-second pass per build recorded 0.872% CPU, 1.659% GPU and 66.32 MiB private working set for the open baseline and 1.021% CPU, 1.549% GPU and 66.22 MiB for the open candidate. Under simulated cover, the respective CPU readings were 0.019% and 0.037%, GPU counters both read zero and private working sets were 65.45 and 65.34 MiB. These short runs do not demonstrate lower overall CPU use. Profile the open dashboard separately from active automation before release.
+
+| Smooth interaction replay | Mean renderer frames/s | Mean P95 ms | Mean P99 ms | Long intervals |
+| --- | ---: | ---: | ---: | ---: |
+| 0.3.4 | 140.62 | 9.118 | 14.260 | 2.835% |
+| 10.8 | 141.78 | 8.908 | 12.444 | 2.405% |
+
+One counterbalanced block used two six-second replay runs per build with the GL wave. The probe measures renderer callbacks during simulated pointer movement. It cannot establish game FPS or guarantee smooth presentation on other displays.
+
+### Session lifetime and activity
+
+Twelve isolated open, minimize, restore and park cycles left the host at 164 handles, 1.949 MiB private working set and 2.648 MiB private commit at both endpoints. The separate simulated reattachment check restored chart history in the dashboard and Persian Quick panel. These short runs overlap compilation, so launch latency is excluded. Repeat over longer sessions before drawing conclusions about leaks.
+
+The engine fixture cycles through 100 attachments with 1,000 changing VRAM values per parked interval. It checks delivery to the simulated controller separately from dashboard traffic. A second fixture covers expired data followed by an identical fresh reading. The policy trace exercises each priority over 50,000 two-second ticks with alternating CPU-only and GPU-only heat, sensor loss, resume and AC bounce.
+
+An isolated Rust counting allocator measured 750,000 allocations in 500,000 conversions of four alternating ASCII and Unicode process names using the previous UTF-16 conversion. Reusing a 780-byte scratch buffer required zero allocations for that step. The session accumulator occupied 336 bytes and allocated nothing on the heap across 500,000 synthetic samples. The tests exclude OS enumeration, driver counters, JSON and rendering.
+
+### Read-only device check
+
+The unprivileged PT515-51 check reported `permission`. The separately approved sensor-only run returned mask 25 and three complete observations. CPU readings were 91, 88 and 86 °C during compilation. GPU remained at 64 °C and system temperature at 61 °C. Fan readings were 3,366, 5,285 and 5,342 RPM, with the third channel at 5,285 RPM in the last sample. This tests reading only. Active control, independent fan response and power restoration still need separate physical checks with matching software.
+
+## Phase 10.7 Session insights
+
+A standalone Windows x64 harness sampled the [insights accumulator](../crates/control/src/activity/insights.rs) 500,000 times per run at simulated four-second intervals. CPU load cycled through 0–100% and battery level fell by one point every 30 samples before resetting after 90 drops. The state occupied 328 bytes. A counting allocator recorded zero heap allocations during these samples. Mean computation time measured 213, 210 and 193 ns across three unoptimized runs. This excludes Windows queries, activity classification, IPC and rendering.
+
+A separate simulated fan trace used both stock curves in independent mode, Smart Cooling on and 100,000 synthetic input temperatures from 35 to 100 °C. It included eight-second gaps. All 16,628 inputs at or above 90 °C requested full duty. All 23,611 hold samples kept or increased the previous request. The 15,697 returned cooling floors stayed between the measured temperature and 4 °C above it. This tests software requests only.
+
+Repeat with a matching app and controller on the same machine and workload. Compare actual CPU time, memory, fan RPM reversals, temperature peaks and frame intervals over multiple sessions. Check stable games, 3D workloads, video and idle use on AC and battery. Collect a separate battery trace with adaptive brightness enabled and verify return to the original level when appropriate. No acoustic or battery-life gain has been established.
+
+## Phase 10.6 AutoPilot decisions
+
+On Windows x64, a test-profile harness created a [decision history](../crates/control/src/decisions.rs), recorded eight alternating pairs of `standby` and `workload`, then submitted the same `workload` 500,000 times through `black_box`. A counting wrapper around the Rust system allocator measured a 48-byte value and 192 bytes of retained heap requests. Each of three runs reported zero new allocations during the repeated observations. Mean times were 346, 299 and 278 ns per repeat. The snapshot was generated after timing. These measurements cover just the history operation. They exclude allocator overhead, IPC, rendering and sensor sampling.
+
+For field validation, compare Standard before and after hiding the dashboard, then repeat with each of the other preferences on a matching controller build. Verify that a fresh session clears the list, that a hot game exit shows cooldown until the curve releases and that battery operation never raises the power profile. Measure the whole process tree separately with the same workload.
+
+## Phase 10.5 display and lighting
+
+Run `cargo test --locked -p rimepilot-control panel_inventory -- --ignored --nocapture` to enumerate the local panel. This read-only check on the PT515-51 showed 144 Hz, a listed matching 60 Hz mode, 101 brightness levels and a current value of 94%. Enumeration does not establish that a driver will accept a change.
+
+With the owner's approval and matching builds, record the starting brightness, rate and keyboard timeout. Test each feature separately on battery, then combine them. Compare Preview with AutoPilot, exit to tray and return, reconnect AC, play video, start a registered game and try a manual adjustment. Test wake, a second display and end-of-session restoration. Confirm both the actual values and the stored preferences. Repeat resource measurements with all three options off and on. The automated tests use mock power, keyboard and display transitions for writes.
+
+## Phase 10.4 battery checks
+
+An isolated optimized Rust replay used 500,000 samples spaced 15 simulated seconds apart. Three runs measured 0.55–1.30 µs per record, forecast and 40-slot power plot. A separate one-second replay measured 39–95 ns for the charge policy and desk timer together. On this x64 build the meter occupied 992 bytes and the reserve policy 80 bytes. These figures exclude Windows queries, Slint models, rendering and process overhead. Other builds ran concurrently during some samples.
+
+For a repeatable hardware check, start with the same workload and power source. Compare five minutes on Overview with five minutes in Battery Care. The panel should use the existing 15-second reports. Check the first estimate after three discharging samples, then verify invalidation on plugging in, wake and interrupted sampling. Compare activity sampling on AC, on battery and while idle with the same Preview settings. The game watcher and control deadlines should stay unchanged. Validate real discharge and the AC response separately with the owner's approval.
+
+## Phase 10.3 activity worker
+
+A local test-profile harness ran the standard-user activity worker alone on the PT515-51. It sampled Windows counters every three seconds without a renderer, elevated helper or hardware writes. The first 15-second measurement included initialization. Private bytes grew from 1.14 to 5.99 MiB and CPU time averaged 3.02% of one logical core. In a separate run, a 16-second interval after warm-up showed 5.95 MiB private bytes at both endpoints and no measurable CPU-time increment. All nine samples in that run contained GPU and dedicated-memory data. Dropping the worker handle disconnected the receiver.
+
+These short observations include the test harness. They do not establish zero overhead or gaming performance. For a release comparison use the session sampler below with AutoPilot off and on under the same workload, power source and window state.
+
+Run the read-only counter check on a Windows system with GPU performance counters using `cargo test --locked -p rimepilot-control live_gpu_counters -- --ignored --nocapture`. It exercises the [Windows PDH counter array API](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhgetformattedcounterarrayw) without opening the controller.
 
 ## Measuring an existing session
 

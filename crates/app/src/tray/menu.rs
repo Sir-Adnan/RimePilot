@@ -189,7 +189,7 @@ impl Popup {
         if !open && (summary.pending.is_some() || summary.presets.contains(&true)) {
             popup.divider()?;
             for (i, (name, glyph, color)) in [
-                (t("Auto", "خودکار"), mask!("Auto"), IRIS),
+                (t("Default", "پیش‌فرض"), mask!("Auto"), IRIS),
                 (t("Eco", "اقتصادی"), mask!("Eco"), JADE),
                 (t("Balanced", "متعادل"), mask!("Balance"), 0xb16b30),
             ]
@@ -272,7 +272,7 @@ fn menu_refreshes_after_a_slow_read() {
         std::thread::sleep(std::time::Duration::from_millis(600));
         mail.post(WM_CANCELMODE, 0);
     });
-    let popup = Popup::build(120, false, false, "Control active · Auto", &summary).unwrap();
+    let popup = Popup::build(120, false, false, "Control active · Default", &summary).unwrap();
     LIVE.set(Some(LiveMenu {
         menu: popup.menu,
         pending: summary.pending.unwrap(),

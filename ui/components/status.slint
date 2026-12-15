@@ -37,7 +37,7 @@ export component StatusReceipt inherits Rectangle {
         : current == "eco" ? (fa ? "حالت اقتصادی" : "Eco active")
         : current == "balanced" ? (fa ? "حالت متعادل" : "Balanced active")
         : current == "turbo" ? (fa ? "حالت توربو" : "Turbo active")
-        : current == "auto" ? (fa ? "کنترل خودکار فن" : "Automatic fans")
+        : current == "auto" ? (fa ? "پیش‌فرض · فن خودکار" : "Default · Automatic fans")
         : (fa ? "حالت دستی" : "Manual settings");
     if amount > 0: Rectangle {
         y: (1 - root.amount) * 7px;
