@@ -1,6 +1,6 @@
 # Native performance validation
 
-These measurements follow the [roadmap](roadmap.md). The [Slint desktop](../prototypes/slint/README.md) runs in read-only monitoring mode for all measurements below. No helper, controller, game launcher, power-plan change or automatic sleep is involved.
+These measurements follow the [roadmap](roadmap.md). The [Slint desktop](native.md) runs in read-only monitoring mode for all measurements below. No helper, controller, game launcher, power-plan change or automatic sleep is involved.
 
 ## Local results
 
@@ -60,7 +60,7 @@ Compared two release builds of the native dashboard, both with the winged logo a
 
 **Interpretation.** Weighting each of the two Smooth passes by its measured duration gives 1.638% CPU before and 1.320% after (about 19% lower), with 64.64 and 64.62 MiB respectively. The short runs do not establish a material reduction in open-window RAM. The tray option releases the renderer in monitoring mode. An active controller, pending approval or enabled game tracking keeps it resident. The hidden launch measurement covers the monitoring host alone. An additional 30.66 s baseline pass under a different executable name recorded 1.554% CPU and 120.00 MiB with two fewer handles at the end. The cause of this outlier is unknown. The table uses the original executable name on both sides, with the older binary in a separate folder for the repeat. The baseline Minimized and Tray measurements overlapped part of a build. A zero is subject to counter resolution.
 
-**Smooth throughput.** Run [test-motion.ps1](../prototypes/slint/test-motion.ps1) separately from the idle tests. It launches an isolated, read-only Smooth dashboard and asks Slint to redraw continuously with `SLINT_DEBUG_PERFORMANCE=refresh_full_speed,console`. The script skips the first two reports. With ten complete one-second readings for each build, both averaged 143.90 FPS (143–144). This measures dashboard throughput. It cannot establish individual frame pacing, gameplay FPS or battery impact.
+**Smooth throughput.** Run [test-motion.ps1](../scripts/test-motion.ps1) separately from the idle tests. It launches an isolated, read-only Smooth dashboard and asks Slint to redraw continuously with `SLINT_DEBUG_PERFORMANCE=refresh_full_speed,console`. The script skips the first two reports. With ten complete one-second readings for each build, both averaged 143.90 FPS (143–144). This measures dashboard throughput. It cannot establish individual frame pacing, gameplay FPS or battery impact.
 
 **What changed.** The navigation strip is cached in Smooth. The idle duty rings share path data. Unchanged temperatures and capability packets avoid rebuilding display models. Flat chart segments share a horizontal line while every original reading remains available for pinning and statistics. The dashboard makes at most one idle [Windows heap optimization request](https://learn.microsoft.com/en-us/windows/win32/api/heapapi/nf-heapapi-heapsetinformation) after initialization. The 1 s Smooth samples, 480 ms glide, fan animation, vector art and hover effects remain enabled. An experiment caching entire cards raised private memory to about 69 MiB and was dropped.
 
@@ -69,7 +69,7 @@ Compared two release builds of the native dashboard, both with the winged logo a
 
 ## Phase 6.2 panel and renderer
 
-Release SHA-256 `8A2CCFEB855C196D6668A5C16C4560169219277215ED7B0683C167839F09126D`. The same PT515-51 ran on AC with Windows 26300, 12 logical processors, 125% scaling, Pearl, English, FemtoVG and Smooth. Inspection only, with game tracking and material effects off. All states below used [validate.ps1](../prototypes/slint/validate.ps1) with four seconds of warmup and a 20-second observation. CPU covers total logical capacity. RAM is the mean private working set including the tray. All three initial runs had zero net handle change.
+Release SHA-256 `8A2CCFEB855C196D6668A5C16C4560169219277215ED7B0683C167839F09126D`. The same PT515-51 ran on AC with Windows 26300, 12 logical processors, 125% scaling, Pearl, English, FemtoVG and Smooth. Inspection only, with game tracking and material effects off. All states below used [validate.ps1](../scripts/validate.ps1) with four seconds of warmup and a 20-second observation. CPU covers total logical capacity. RAM is the mean private working set including the tray. All three initial runs had zero net handle change.
 
 | State | Seconds | CPU | Busiest GPU engine | RAM (MiB) |
 | --- | ---: | ---: | ---: | ---: |
@@ -79,11 +79,11 @@ Release SHA-256 `8A2CCFEB855C196D6668A5C16C4560169219277215ED7B0683C167839F09126
 
 Launching directly into Quick used about 34% less private RAM and 93% less CPU than the full dashboard in this run. Quick continues collecting bounded samples and skips chart generation and the dashboard scene. After switching from the full dashboard, the same renderer can retain allocations. The tray estimate applies only when the renderer has exited. No physical hardware write or active game was part of these runs.
 
-[Renderer comparison](../prototypes/slint/test-renderer.ps1) isolates each renderer process without its tray. After the same warmup, a plain 1060 × 700 Slint surface averaged 35.37 MiB over 10.16 s. The full dashboard used 62.51 MiB over 10.20 s and a 404 × 280 Quick panel used 40.45 MiB over 10.09 s. The blank window includes shared initialization and graphics setup. The difference includes both rendering and monitoring work. This comparison cannot assign individual allocations to the graphics driver.
+[Renderer comparison](../scripts/test-renderer.ps1) isolates each renderer process without its tray. After the same warmup, a plain 1060 × 700 Slint surface averaged 35.37 MiB over 10.16 s. The full dashboard used 62.51 MiB over 10.20 s and a 404 × 280 Quick panel used 40.45 MiB over 10.09 s. The blank window includes shared initialization and graphics setup. The difference includes both rendering and monitoring work. This comparison cannot assign individual allocations to the graphics driver.
 
 A separate back-to-back dashboard comparison used the 6.1 release above followed by 6.2 in identical 20-second Smooth runs. CPU measured 1.549% then 1.386%, busiest GPU engine 2.303% then 2.116%, and mean private RAM 64.35 MiB for both. The samples lasted 20.26 s and 20.29 s. CPU was about 10.5% lower in this pair. Background activity and the short observation limit generalization. Open dashboard RAM showed no improvement.
 
-The [continuous redraw test](../prototypes/slint/test-motion.ps1) averaged 144.0 FPS across ten readings (all 144), compared with 143.9 FPS in the phase 6.1 test. Smooth keeps the 480 ms glide, animation timing and one-second samples. The fan gauge now uses two paths with shared geometry for active readings. Live fan animation, game impact, sign-in launch and mixed-DPI monitor changes still require field validation.
+The [continuous redraw test](../scripts/test-motion.ps1) averaged 144.0 FPS across ten readings (all 144), compared with 143.9 FPS in the phase 6.1 test. Smooth keeps the 480 ms glide, animation timing and one-second samples. The fan gauge now uses two paths with shared geometry for active readings. Live fan animation, game impact, sign-in launch and mixed-DPI monitor changes still require field validation.
 
 ## Phase 6.3 motion and game coverage
 
@@ -102,7 +102,7 @@ Release SHA-256 `3D66392962FBFD129DAB2CDEA655441DA3EC2C8E39EF8C2395BE271C1CAB4D4
 
 FemtoVG remains the default. Its synthetic covered run used about 96% less CPU than its visible dashboard run, with similar RAM. The tray-only result applies when no renderer, control session or tracking client is active. The short Skia run gained five handles and 5.3 MiB. Longer runs are required to distinguish cache growth from a leak.
 
-The [pointer sweep](../prototypes/slint/test-motion.ps1) sends motion events directly to an isolated dashboard window. It verifies the target PID and title, uses a high resolution waitable timer and leaves the system pointer alone. The cycle crosses profile buttons, thermal cards, charts and the banner. With `-Natural` Slint schedules redraws normally. With `-Sweep` alone Slint continuously requests frames. The natural average uses the measured intervals. The forced average uses Slint’s per-second reports after skipping two. OpenGL timing uses up to 32,768 intervals after a two-second warmup at the end of scene rendering, before presentation. This includes scheduling gaps, and cannot measure input latency, actual displayed frames or game FPS.
+The [pointer sweep](../scripts/test-motion.ps1) sends motion events directly to an isolated dashboard window. It verifies the target PID and title, uses a high resolution waitable timer and leaves the system pointer alone. The cycle crosses profile buttons, thermal cards, charts and the banner. With `-Natural` Slint schedules redraws normally. With `-Sweep` alone Slint continuously requests frames. The natural average uses the measured intervals. The forced average uses Slint’s per-second reports after skipping two. OpenGL timing uses up to 32,768 intervals after a two-second warmup at the end of scene rendering, before presentation. This includes scheduling gaps, and cannot measure input latency, actual displayed frames or game FPS.
 
 | Smooth sweep | Mean renders/s | Intervals | Median | P95 | P99 | Longest |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -183,31 +183,31 @@ At 144 Hz the refresh interval is 6.94 ms. Both 6.5 runs reached about 144 rende
 Use PowerShell 7 from the repository root on an interactive Windows desktop. Close other test windows, keep the same scaling, power plan and background workload, and leave the pointer outside the dashboard. Record the device, driver, scale and build alongside results. Compare multiple runs before drawing performance conclusions.
 
 ```powershell
-.\prototypes\slint\build.ps1 -Test -Desktop -Lint
-.\prototypes\slint\validate.ps1 -State Open -Motion Smooth -Seconds 120 -Raw |
+.\scripts\build.ps1 -Test -Desktop -Lint
+.\scripts\validate.ps1 -State Open -Motion Smooth -Seconds 120 -Raw |
     ConvertTo-Json -Depth 6 | Set-Content target/smooth.json
-.\prototypes\slint\validate.ps1 -State Open -Motion Standard -Seconds 45
-.\prototypes\slint\validate.ps1 -State Open -Motion Lite -Seconds 45
-.\prototypes\slint\validate.ps1 -State Quick -Seconds 30
-.\prototypes\slint\test-renderer.ps1 -Seconds 10
-.\prototypes\slint\test-motion.ps1 -RequireGpuWave -Seconds 5
-.\prototypes\slint\test-motion.ps1 -Sweep -Natural -RequireGpuWave -Seconds 10
-.\prototypes\slint\test-motion.ps1 -Sweep -Natural -CpuWave -Seconds 10
-.\prototypes\slint\test-motion.ps1 -Sweep -Seconds 10
-.\prototypes\slint\validate.ps1 -State Covered -Motion Smooth -Seconds 16
-.\prototypes\slint\validate.ps1 -State Open -Skia -Seconds 16
-.\prototypes\slint\validate.ps1 -State Minimized -Seconds 30
-.\prototypes\slint\validate.ps1 -State Tray -Seconds 30
-.\prototypes\slint\test-tray.ps1 -Cycles 30 |
+.\scripts\validate.ps1 -State Open -Motion Standard -Seconds 45
+.\scripts\validate.ps1 -State Open -Motion Lite -Seconds 45
+.\scripts\validate.ps1 -State Quick -Seconds 30
+.\scripts\test-renderer.ps1 -Seconds 10
+.\scripts\test-motion.ps1 -RequireGpuWave -Seconds 5
+.\scripts\test-motion.ps1 -Sweep -Natural -RequireGpuWave -Seconds 10
+.\scripts\test-motion.ps1 -Sweep -Natural -CpuWave -Seconds 10
+.\scripts\test-motion.ps1 -Sweep -Seconds 10
+.\scripts\validate.ps1 -State Covered -Motion Smooth -Seconds 16
+.\scripts\validate.ps1 -State Open -Skia -Seconds 16
+.\scripts\validate.ps1 -State Minimized -Seconds 30
+.\scripts\validate.ps1 -State Tray -Seconds 30
+.\scripts\test-tray.ps1 -Cycles 30 |
     ConvertTo-Json -Depth 5 | Set-Content target/cycles.json
 ```
 
-[validate.ps1](../prototypes/slint/validate.ps1) launches one isolated process group in a fixed state. Tray starts hidden. Open, Quick and Minimized include the host and renderer. Quick starts directly in the compact view. A panel entered from an existing full dashboard can retain graphics caches. The script checks the process group, window state and power source at each sample. It waits four seconds before sampling, then observes roughly once per second. The output includes a binary SHA-256, OS version and processor count. Use `-Raw` for the memory and handle series. Output stays local.
+[validate.ps1](../scripts/validate.ps1) launches one isolated process group in a fixed state. Tray starts hidden. Open, Quick and Minimized include the host and renderer. Quick starts directly in the compact view. A panel entered from an existing full dashboard can retain graphics caches. The script checks the process group, window state and power source at each sample. It waits four seconds before sampling, then observes roughly once per second. The output includes a binary SHA-256, OS version and processor count. Use `-Raw` for the memory and handle series. Output stays local.
 
 - CPU is the sum of process CPU time deltas normalized by elapsed time and logical processor count. GPU uses the busiest engine by average running time. A missing GPU counter produces null. Zero can mean activity below the measurement resolution.
 - Private working set covers resident pages private to the measured processes. Private bytes measure committed private memory. Neither includes all GPU allocations. The sampler runs in a separate process. Unrelated desktop activity can still influence the result.
-- [test-tray.ps1](../prototypes/slint/test-tray.ps1) sends a simulated resume notification only to its own host and requires a renderer acknowledgement. Its optional loop opens a Persian Lite dashboard, minimizes and restores it, alternates window close with the tray command, verifies renderer exit and records host counters. Open times include polling and process checks. They indicate window detection, not a fully painted dashboard.
-- [Counter fixtures](../prototypes/slint/test-bench.ps1) check CPU normalization, missing counters, per-engine GPU aggregation, memory changes and process churn. The Rust tests check CPU baseline reset, pin clearing, late GPU replies, paused resume, missing batteries and AC changes. A synthetic history test feeds 864,100 points at 200 ms intervals and checks the 301-sample bound. This exercises the buffer independently of frame rendering.
+- [test-tray.ps1](../scripts/test-tray.ps1) sends a simulated resume notification only to its own host and requires a renderer acknowledgement. Its optional loop opens a Persian Lite dashboard, minimizes and restores it, alternates window close with the tray command, verifies renderer exit and records host counters. Open times include polling and process checks. They indicate window detection, not a fully painted dashboard.
+- [Counter fixtures](../scripts/test-bench.ps1) check CPU normalization, missing counters, per-engine GPU aggregation, memory changes and process churn. The Rust tests check CPU baseline reset, pin clearing, late GPU replies, paused resume, missing batteries and AC changes. A synthetic history test feeds 864,100 points at 200 ms intervals and checks the 301-sample bound. This exercises the buffer independently of frame rendering.
 
 For a longer leak check, use `-Seconds 1800 -Raw` and repeat the lifecycle loop. Inspect private bytes and handle counts after warmup and chart saturation. Persistent growth across repeated runs warrants profiling. A stable short sample cannot rule out slow leaks.
 
@@ -216,20 +216,20 @@ For a longer leak check, use `-Seconds 1800 -Raw` and repeat the lifecycle loop.
 **Battery.** On battery power, keep the display brightness and power plan fixed. Compare the same motion and window state on AC and battery. The battery scenario rejects AC and unknown sources. CPU activity and memory do not establish battery runtime.
 
 ```powershell
-.\prototypes\slint\validate.ps1 -Scenario Battery -State Open -Motion Standard -Seconds 120
+.\scripts\validate.ps1 -Scenario Battery -State Open -Motion Standard -Seconds 120
 ```
 
 **Gaming.** Start a game yourself and identify its process ID in Task Manager. Use the same scene, display mode, frame cap and settings for each pass. Tray avoids opening a window over the game. Use Open on a second display if available. Replace 1234 with the game's PID. The script checks that the process is alive throughout the sample. It measures RimePilot only and cannot verify scene activity or FPS.
 
 ```powershell
-.\prototypes\slint\validate.ps1 -Scenario Gaming -GameProcessId 1234 -State Tray -Seconds 120
+.\scripts\validate.ps1 -Scenario Gaming -GameProcessId 1234 -State Tray -Seconds 120
 ```
 
 **Physical sleep and resume.** Start the command, wait for chart samples, pin a point and put Windows to sleep manually when convenient. Wake the laptop and verify the pin clears, the CPU starts a fresh interval and available temperatures repopulate. Repeat with Minimized and confirm the window stays minimized. The script waits up to five minutes for the renderer to acknowledge a resume notification before warmup. A notification alone cannot prove a physical power transition.
 
 ```powershell
-.\prototypes\slint\validate.ps1 -Scenario Resume -State Open -Seconds 60
-.\prototypes\slint\validate.ps1 -Scenario Resume -State Minimized -Seconds 60
+.\scripts\validate.ps1 -Scenario Resume -State Open -Seconds 60
+.\scripts\validate.ps1 -Scenario Resume -State Minimized -Seconds 60
 ```
 
-Repeat on a second laptop. Keep results separate for each device and for any future live control tests. See [earlier measurements](../prototypes/slint/measurements-archive.md) for historical comparisons.
+Repeat on a second laptop. Keep results separate for each device and for any future live control tests.

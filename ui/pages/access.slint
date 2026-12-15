@@ -1,0 +1,130 @@
+import { Motion, Ink, Label, Panel, Action, Symbol } from "../components/components.slint";
+import { TextEdit } from "std-widgets.slint";
+
+component AccessStep inherits Rectangle {
+    in property <bool> fa;
+    in property <string> heading;
+    in property <string> detail;
+    in property <image> glyph;
+    height: 72px;
+    Rectangle {
+        width: 38px; height: 38px; x: root.fa ? parent.width - self.width : 0;
+        y: 6px; border-radius: 12px; background: Ink.tint;
+        Symbol { width: 20px; tone: Ink.gold; source: root.glyph; }
+    }
+    Label {
+        width: parent.width - 54px; x: root.fa ? 0px : 54px; y: 0px; height: 24px;
+        horizontal-alignment: root.fa ? right : left; color: Ink.white;
+        text: root.heading; font-size: 15px; font-weight: 600;
+    }
+    Label {
+        width: parent.width - 54px; x: root.fa ? 0px : 54px; y: 25px; height: 44px;
+        horizontal-alignment: root.fa ? right : left; vertical-alignment: top; wrap: word-wrap;
+        text: root.detail;
+    }
+}
+
+export component AccessSheet inherits FocusScope {
+    in property <bool> fa;
+    in property <int> kind;
+    in property <string> device;
+    in property <bool> scanning;
+    in property <string> competing;
+    in property <string> report;
+    callback close();
+    callback proceed();
+    private property <bool> showing;
+    private property <bool> control: kind == 1;
+    private property <bool> sensors: kind == 2;
+    private property <bool> release: kind == 3;
+    private property <bool> review: kind == 5;
+    private property <bool> copied;
+    init => {self.focus(); showing = true;}
+    key-pressed(event) => {
+        if (event.text == Key.Escape) { root.close(); return accept; }
+        return reject;
+    }
+    Rectangle {background: #050d20a6; opacity: root.showing ? 1 : 0; animate opacity {duration:Motion.fast;} }
+    TouchArea {clicked => { root.close(); }}
+    Panel {
+        width: 536px; height: root.review ? 470px : root.control ? 403px : 337px;
+        y: (parent.height - self.height)/2 + (root.showing ? 0px : 12px);
+        animate y {duration: Motion.glide; easing:ease-out;}
+        background: @linear-gradient(155deg, Ink.panel.mix(Ink.gold,0.9), Ink.panel 40%);
+        TouchArea {}
+        Rectangle {
+            width: parent.width - 56px;
+            Label {
+                y: 24px; height: 21px; width: parent.width; color: Ink.gold; font-weight: 600;
+                horizontal-alignment: root.fa ? right : left;
+                text: "RimePilot    /    " + root.device;
+            }
+            Label {
+                y: 51px; height: 36px; width: parent.width; color: Ink.white; font-weight: 600; font-size: 24px;
+                horizontal-alignment: root.fa ? right : left;
+                text: root.control ? (root.fa ? "فعال‌سازی کنترل سخت‌افزار" : "Enable hardware control")
+                    : root.sensors ? (root.fa ? "دسترسی فقط برای خواندن حسگرها" : "Read sensors only")
+                    : root.release ? (root.fa ? "پایان کنترل" : "End hardware control")
+                    : root.review ? (root.fa ? "گزارش سازگاری" : "Compatibility report")
+                    : (root.fa ? "تغییر حالت گرافیک" : "Switch graphics mode");
+            }
+            if !root.review: AccessStep {
+                y: 108px; fa: root.fa; glyph: @image-url("../../assets/icons/Shield.svg");
+                heading: root.release ? (root.fa ? "بازگشت به پایش" : "Return to monitoring")
+                    : root.kind == 4 ? (root.fa ? "ذخیره برای راه‌اندازی بعدی" : "Save for the next restart")
+                    : (root.fa ? "درخواست ویندوز را تأیید کنید" : "Approve the Windows prompt");
+                detail: root.release ? (root.fa ? "محدودیت‌های اکو و توربوی برنامه لغو می‌شوند." : "RimePilot will release its Eco limits and Turbo settings.")
+                    : root.kind == 4 ? (root.fa ? "تغییر بعد از راه‌اندازی مجدد اعمال می‌شود." : "Windows will use the new graphics mode after a restart.")
+                    : (root.fa ? "فقط بخش سخت‌افزار مجوز مدیر می‌گیرد. برنامه را عادی اجرا کنید." : "Only the hardware helper needs administrator access. Always open the dashboard normally.");
+            }
+            if !root.review: AccessStep {
+                y: 183px; fa: root.fa; glyph: @image-url("../../assets/icons/Tune.svg");
+                heading: root.release ? (root.fa ? "تنظیمات فن" : "Fan settings")
+                    : root.kind == 4 ? (root.fa ? "زمان دلخواه" : "Restart when ready")
+                    : root.sensors ? (root.fa ? "فقط پایش" : "Monitoring only")
+                    : (root.fa ? "بررسی مدل و بازیابی تنظیمات" : "Verify the device and restore settings");
+                detail: root.release ? (root.fa ? "فن‌های تحت پروفایل روی خودکار می‌روند. انتخاب دستی حفظ می‌شود." : "Profile fans return to Auto. Manual fan settings stay in place.")
+                    : root.kind == 4 ? (root.fa ? "ویندوز به‌صورت خودکار راه‌اندازی مجدد نمی‌شود." : "RimePilot will leave your current Windows session running.")
+                    : root.sensors ? (root.fa ? "دما و دور فن‌ها بدون اعمال تنظیمات خوانده می‌شوند." : "Read temperatures and fan speeds without applying any settings.")
+                    : (root.fa ? "پس از بررسی حسگرها، تنظیمات این مدل اعمال می‌شود. در صورت قطع جلسهٔ قبل، فقط بازیابی انجام می‌شود." : "After sensor checks, saved settings for this model apply. An interrupted session runs recovery only.");
+            }
+            if root.control: Rectangle {
+                y: 260px; height: 56px; border-radius: 11px; background: Ink.tint;
+                Label {
+                    width: parent.width - 26px; wrap: word-wrap; color: Ink.soft;
+                    horizontal-alignment: root.fa ? right : left;
+                    text: root.scanning ? (root.fa ? "در حال بررسی تداخل…" : "Checking for competing tools…")
+                        : root.competing == "?" ? (root.fa ? "بررسی ممکن نشد. برنامه‌های دیگر کنترل فن را ببندید." : "Check unavailable. Close other fan utilities before continuing.")
+                        : root.competing != "" ? (root.fa ? "ابتدا این برنامه‌ها را ببندید  " : "Close these tools first  ·  ") + root.competing
+                        : (root.fa ? "برای جلوگیری از تداخل، سایر ابزارهای کنترل فن را ببندید." : "Close other fan utilities to avoid conflicting commands.");
+                }
+            }
+            if root.review: Label {
+                y: 89px; width: parent.width; height: 42px; wrap: word-wrap; horizontal-alignment: root.fa ? right : left;
+                text: root.fa ? "پیش از اشتراک‌گذاری بررسی کنید. هیچ داده‌ای ارسال نمی‌شود." : "Review before sharing. Nothing is uploaded.";
+            }
+            report-box := TextEdit {
+                visible: root.review;
+                y: 139px; height: 241px; width: parent.width;
+                text: root.report; read-only: true;
+            }
+            Action {
+                width: 166px; height: 40px; x: root.fa ? 0px : parent.width - self.width; y: parent.height - 65px;
+                filled: true; primary: true; available: !root.control || !root.scanning;
+                label: root.review ? (root.copied ? (root.fa ? "کپی شد" : "Copied") : (root.fa ? "کپی گزارش" : "Copy report"))
+                    : root.release ? (root.fa ? "پایان کنترل" : "End control")
+                    : root.kind == 4 ? (root.fa ? "ذخیره" : "Save")
+                    : (root.fa ? "ادامه" : "Continue");
+                hit => {
+                    if (root.review) { report-box.select-all(); report-box.copy(); root.copied = true; }
+                    else {root.proceed();}
+                }
+            }
+            Action {
+                width: 124px; height: 40px; x: root.fa ? 178px : parent.width - 302px; y: parent.height - 65px;
+                label: root.review ? (root.fa ? "بستن" : "Close") : (root.fa ? "انصراف" : "Cancel");
+                hit => {root.close();}
+            }
+        }
+    }
+}

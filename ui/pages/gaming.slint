@@ -1,0 +1,154 @@
+import { Ink, Label, Action, Symbol, Motion } from "../components/components.slint";
+
+export struct GameRule { name: string, eco: bool }
+export global Gaming {
+    in property <[GameRule]> rules;
+    in property <int> mode;
+    in property <int> matched: -1;
+    in property <bool> local;
+    in property <bool> damaged;
+    in property <bool> keys;
+    in property <bool> applied;
+    in property <string> portable;
+    callback edit(int,string,bool) -> bool;
+    callback switch-mode(int);
+    callback toggle-keys();
+    callback result(int,int);
+    callback shortcut(int,int);
+}
+
+export component GamePanel inherits Rectangle {
+    in property <bool> fa;
+    in property <bool> live;
+    in property <bool> busy;
+    in property <string> profile;
+    private property <bool> eco;
+    private property <bool> exchange;
+    private property <bool> editable: Gaming.mode == 0 && !Gaming.damaged && !busy;
+    private property <bool> found: Gaming.matched >= 0 && Gaming.matched < Gaming.rules.length;
+    private property <string> balanced: fa ? "متعادل" : "Balanced";
+    private property <string> economy: fa ? "اقتصادی" : "Eco";
+    private property <length> base: 213px + Gaming.rules.length * 38px;
+    height: base + 92px + (exchange ? 89px : 0px);
+    Rectangle {
+        height: 139px; y: 0; border-radius: 14px; border-width: 1px; border-color: Ink.edge;
+        background: @linear-gradient(130deg, Ink.gold.with-alpha(0.105), Ink.rose.with-alpha(0.046));
+        Rectangle {
+            height: 24px; width: 54px; y: 13px;
+            visible: parent.width > 407px; x: root.fa ? 16px : parent.width - self.width - 16px;
+            border-radius: 12px; background: (root.found ? Ink.sage : Ink.dim).with-alpha(0.10);
+            Symbol {width: 14px; x: 9px; source: @image-url("../../assets/icons/Game.svg"); tone: root.found ? Ink.sage : Ink.dim;}
+            Label {x: 28px; width: 22px; color: Ink.soft; font-weight: 600; text: Gaming.rules.length; }
+        }
+        Rectangle {
+            width: parent.width - 30px;
+            Symbol { width: 19px; y: 16px; x: root.fa ? parent.width - self.width : 0; source: @image-url("../../assets/icons/Game.svg"); tone: Ink.gold; }
+            Label {
+                y: 11px; height: 26px; width: parent.width - 27px; x: root.fa ? 0px : 27px;
+                horizontal-alignment: root.fa ? right : left; color: Ink.white; font-weight: 600; font-size: 16px;
+                text: root.fa ? "تشخیص بازی و پروفایل هوشمند" : "Game detection & smart profiles";
+            }
+            Label {
+                width: parent.width; height: 44px; y: 40px; wrap: word-wrap;
+                horizontal-alignment: root.fa ? right : left; color: root.found ? Ink.sage : Ink.soft;
+                text: Gaming.damaged ? (root.fa ? "فایل قوانین نامعتبر است" : "Invalid rules file · Editing locked") :
+                    Gaming.matched == -2 ? (root.fa ? "خطای بررسی برنامه‌ها" : "Scan unavailable · Retrying") :
+                    root.found ? Gaming.rules[Gaming.matched].name + "   ·   " +
+                    (Gaming.applied ? (root.fa ? "فعال" : "Active") : (root.fa ? "پیشنهاد" : "Suggested")) + "   ·   " +
+                    ((Gaming.applied ? root.profile == "eco" : Gaming.rules[Gaming.matched].eco) ? root.economy : root.balanced) :
+                    Gaming.mode > 0 ? (root.fa ? "در انتظار اجرای بازی…" : "Waiting for a matching game…") :
+                    (root.fa ? "نام فایل بازی را اضافه کنید. تغییر خودکار به کنترل نیاز دارد و روی باتری اقتصادی است." :
+                    "Add a game executable. Auto-apply needs control and uses Eco on battery.");
+            }
+            Rectangle {
+                height: 36px; y: 89px; background: Ink.panel; border-radius: 10px;
+                Rectangle {
+                    width: (parent.width - 4px) / 3; height: 32px;
+                    x: 2px + (root.fa ? 2 - Gaming.mode : Gaming.mode)*self.width;
+                    animate x {duration: Motion.glide; easing: cubic-bezier(0.19,0.83,0.26,1);}
+                    background: Ink.tint; border-radius: 9px;
+                }
+                for name[i] in [root.fa ? "خاموش" : "Off", root.fa ? "پیش‌نمایش" : "Preview", root.fa ? "اعمال خودکار" : "Auto-apply"]: Action {
+                    width: (parent.width - 4px) / 3; height: 32px; x: 2px + (root.fa ? 2 - i : i) * self.width;
+                    label: name; primary: Gaming.mode == i; background: self.hovered ? Ink.gold.with-alpha(0.06) : transparent;
+                    available: !root.busy && (i == 0 || (Gaming.rules.length > 0 && (i == 1 || (root.live && root.profile != "turbo"))));
+                    hit => { Gaming.switch-mode(i); }
+                }
+            }
+        }
+    }
+    Rectangle {
+        y: 153px; height: 35px;
+        Rectangle {
+            width: parent.width - 226px; x: root.fa ? 226px : 0px; background: Ink.canvas;
+            border-width: 1px; border-radius: 8px; border-color: exe.has-focus ? Ink.gold : Ink.edge;
+            if exe.text == "": Label { width: parent.width - 20px; horizontal-alignment: left; text: "Game.exe"; }
+            exe := TextInput {
+                width: parent.width - 20px; height: parent.height; vertical-alignment: center;
+                single-line: true; color: Ink.white; enabled: root.editable;
+                accessible-label: root.fa ? "فایل بازی" : "Game executable";
+                accepted => { if Gaming.edit(-1, self.text,root.eco) {self.text = "";} }
+            }
+        }
+        Rectangle {
+            width: 144px; x: root.fa ? 74px : parent.width - 218px; background: Ink.canvas; border-radius: 9px;
+            for name[i] in [root.balanced, root.economy]: Action {
+                width: i == 0 ? 85px : 55px; x: i == 0 ? 2px : 87px; height: 31px;
+                label: name; primary: root.eco == (i == 1); available: root.editable; hit => {root.eco = i == 1;}
+            }
+        }
+        Action {
+            width: 66px; x: root.fa ? 0px : parent.width - self.width; label: root.fa ? "افزودن" : "Add";
+            filled: true; available: root.editable && exe.text != "";
+            hit => { if Gaming.edit(-1,exe.text,root.eco) {exe.text = "";} }
+        }
+    }
+    for rule[i] in Gaming.rules: Rectangle {
+        height: 36px; y: 199px + 38px * i; border-radius: 8px;
+        background: Gaming.matched == i ? Ink.sage.with-alpha(0.1) : transparent;
+        Label { width: parent.width - 190px; x: root.fa ? 185px : 5px; text: rule.name; color: Ink.soft; horizontal-alignment: root.fa ? right : left; }
+        Label { width: 90px; x: root.fa ? 79px : parent.width - 169px; text: rule.eco ? root.economy : root.balanced; color: Ink.gold; }
+        Action {
+            width: 76px; x: root.fa ? 0px : parent.width - self.width; height: 30px;
+            label: root.fa ? "حذف" : "Remove"; available: root.editable;
+            hit => { Gaming.edit(i,"",false); }
+        }
+    }
+    Label {
+        height: 30px; y: root.base - 15px; width: parent.width - 128px; x: root.fa ? 128px : 0;
+        horizontal-alignment: root.fa ? right : left; font-size: 12px;
+        text: !root.editable ? (root.fa ? "برای ویرایش تشخیص را خاموش کنید" : "Turn detection off to edit") :
+            Gaming.local ? (root.fa ? "پیش‌نمایش موقت" : "Session preview only") : (root.fa ? "ذخیرهٔ قوانین روی این دستگاه" : "Rules saved on this device");
+    }
+    Action {
+        y: root.base - 15px; height: 30px; width: 125px; x: root.fa ? 0 : parent.width - self.width;
+        label: root.fa ? "تبادل قوانین" : "Import / export"; primary: root.exchange;
+        hit => {root.exchange = !root.exchange;}
+    }
+    if root.exchange: Rectangle {
+        y: root.base + 22px; height: 81px;
+        Rectangle {
+            height: 34px; y: 0; border-radius: 8px; background: Ink.canvas; clip: true;
+            transfer := TextInput {width: parent.width - 18px; height: 34px; color: Ink.white; vertical-alignment: center; single-line: true; text: Gaming.portable; accessible-label: "JSON"; }
+        }
+        Action {width: 46%; y: 40px; height: 32px; x: 0; primary: true; label: root.fa ? "کپی قوانین" : "Copy rules";
+            hit => {transfer.text = Gaming.portable; transfer.select-all(); transfer.copy();}}
+        Action {width: 52%; y: 40px; height: 32px; x: parent.width - self.width; primary: true; available: root.editable && transfer.text != Gaming.portable;
+            label: root.fa ? "جایگزینی با JSON" : "Replace from JSON";
+            hit => {if Gaming.edit(-2,transfer.text,false) {root.exchange=false;}}}
+    }
+    Rectangle {
+        height: 68px; y: parent.height - self.height; border-radius: 12px; background: Ink.canvas;
+        border-width: 1px; border-color: Gaming.keys ? Ink.sage : Ink.edge;
+        Symbol {x: root.fa ? parent.width - 31px : 13px; y: 12px; width: 16px; source: @image-url("../../assets/icons/Keyboard.svg"); tone: Ink.gold;}
+        Label { y: 8px; height: 22px; x: root.fa ? 88px : 36px; width: parent.width - 124px; font-size: 14px; font-weight: 600; color: Ink.white;
+            horizontal-alignment: root.fa ? right : left;
+            text: root.fa ? "میان‌بر سراسری این نشست" : "Global hotkeys · This session"; }
+        Label {y: 32px; height: 26px; width: parent.width - 105px; x: root.fa ? 92px : 13px;
+            horizontal-alignment: root.fa ? right : left; font-size: self.width < 375px ? 11px : 12px;
+            text: "Ctrl + Shift + F6–F9    ·    Auto / Eco / Balanced / Turbo"; }
+        Action {width: 70px; height: 32px; x: root.fa ? 11px : parent.width - 81px; available: root.live && !root.busy;
+            label: Gaming.keys ? (root.fa ? "روشن" : "On") : (root.fa ? "خاموش" : "Off"); primary: true; filled: Gaming.keys;
+            hit => { Gaming.toggle-keys(); }}
+    }
+}

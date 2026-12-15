@@ -1,31 +1,16 @@
 # RimePilot development plan
 
-Each phase includes tests, both dashboard languages and updated documentation. A planned feature stays off until its device requirements are met.
+## Current release
 
-| Phase | Scope | Verification before moving on |
-| --- | --- | --- |
-| 1 · Monitoring and compatibility | Windows CPU, RAM and power, read-only Acer inventory, verified-layout thermal readings and resource sampler | Check missing data, limited permissions, paused polling, read-only commands and simulated devices. Record real idle and tray usage. Repeat during gameplay when a game session is available. |
-| 1.1 · [Slint pilot](../prototypes/slint/README.md) | Independent bilingual Windows monitor, interactive chart, fan animation and tray | Measure both renderers against inspection mode and review the result before migration. |
-| 1.2 · [Native tray](../prototypes/slint/README.md#native-tray-lifecycle) | Separate Win32 tray and disposable Slint renderer, Smooth and Lite motion, keyboard and pointer inspection | Verify hidden startup, preference transfer, idle memory, rapid reopening and exit. The shipping hardware broker stays separate. |
-| 1.3 · [Native preview](../prototypes/slint/README.md#native-pages) | Slint pages for Cooling, Performance, Lighting, System and Settings. Shared Rust monitoring and broker. | Test read-only enforcement, device masks, permissions, keyboard access, DPI, RTL and themes. Keep WebView2 available while live hardware and remaining desktop features await validation. |
-| 1.4 · Native dashboard | Pearl theme, profile banner, paired fan instruments, usage and temperature charts, optional sensor-only access | Test the English and Persian layouts, missing sensor values, restricted commands and all three motion settings. |
-| 1.5 · [Performance validation](performance-validation.md) | Open, minimized and tray measurements, memory trends, repeated dashboard cycles, resume handling | Automated pass on one PT515-51. Physical sleep, battery, gameplay and a second device remain field checks. |
-| 2 · [Safe Recovery](safe-recovery.md) | Verified Auto handoff, explicit End control, per-session ownership, cleanup-only reconnect, power and resume checks | Automated fault injection and bilingual release controls tested. Physical PT515-51 fan, power plan, GPU, UAC, sleep and process-loss checks remain open. |
-| 3 · Device profiles | [Eight exact identity profiles](device-support.md), settings migration, independent ASUS inventory, Slint access guide, local report and battery health | Identity fixtures tested. Field checks remain for UAC, driver presence, sensor units and firmware revision. Require separate evidence for charge limits and every write. |
-| 4 · [Gaming automation](gaming.md) | Native game rules, Preview, manual override, rule import and export, global shortcuts, Smart Cooling, keyboard color editor and dashboard updates | Automated coverage for detection, invalid lists, temporary modes, shortcut conflicts, AC changes, recovery and pointer input. Physical game, AC and fan checks remain open. |
-| 5 · [Overlay and analysis](gaming.md#gaming-overlay) | Native HUD, optional DXGI and D3D9 Present timing, bounded session report, CSV and RGB Studio | Tested calculations, denied access, HUD drawing, bilingual interactions and simulated keyboard rollback. Live frame accuracy, game overhead, UAC, actual colors and compatibility remain field checks. |
-| 6 · [Design and identity](../prototypes/slint/README.md#personalize-the-dashboard) | Native navigation and thermal cards, motion, original Windows icon, dashboard editor, theme exchange, fonts and dashboard density | Tested all six card orders, drag and button swaps, cancellation, Persian reset at minimum size, theme validation, Windows icon resources and [idle usage](performance-validation.md#phase-6-idle-check). |
-| 6.1 · [Rendering and setup](performance-validation.md#phase-61-rendering) | First-run guide, opt-in Mica, three local theme slots, PT515-51 cooling diagram and lighter charts | Verify both languages, theme rollback, the model gate, idle cost and forced redraw. Other layouts need model-specific evidence. |
-| 6.2 · [Quick panel and Windows integration](../prototypes/slint/README.md#quick-panel-and-window-settings) | Floating live panel, placement restore, opt-in sign-in, single-instance routing, launcher switch and renderer profiling | Test layout and tray round trips, panel isolation, profile controls and renderer overhead. Real sign-in, physical button and mixed-DPI displays remain field checks. |
-| 6.3 · [Smooth motion and gaming](performance-validation.md#phase-63-motion-and-game-coverage) | Pointer lighting, procedural ribbons, panel layout and pin, profile feedback, optional PT515-51 button and suspended background chart generation | Exercise title-bar minimize, pointer timing, synthetic coverage and the panel. Validate actual game focus, physical key and frame pacing on additional GPUs in the field. |
-| 6.4 · [Native motion and graphics](performance-validation.md#phase-64-gpu-wave) | On-demand GPU ribbons, restrained lighting, layered fans, antialiased plots, launch and palette transitions, updated Cooling, Performance and Settings | Compare GPU and CPU drawing with the same sweep. Check 144 Hz on the current system, repeat at 165 Hz and on a second graphics driver in the field. |
-| 6.5 · [Adaptive rendering](performance-validation.md#phase-65-adaptive-rendering) | Cached stationary cards, live chart zoom, sample statistics, RPM-driven fan lighting, action feedback, bilingual command search and lower background activity | Check chart selection, keyboard routing, safety dialogs, covered sensor continuity, resource counters and pointer timing. Repeat during actual gameplay and with live fan telemetry in the field. |
-| 7 · [Distribution](installation.md) | 0.3.1 MSI, ZIP, manual stable updates, file verification and [PT515-51 shortcut](predatorsense-button.md) | Check extracted payloads, Windows installation, upgrades, rollback and uninstall. Signing requires a publisher certificate. Physical key validation remains open. |
+Version 0.3.2 consolidates the Rust and Slint desktop into [one workspace](developer-guide.md#code-layout). Standard-user monitoring, explicit control, the gaming overlay and personalization share the same installer and portable application. See [release history](../CHANGELOG.md) for previous milestones.
 
-## Migration status
+## Next priorities
 
-The native executable has no WebView2 dependency. The original desktop build remains available as a fallback during native validation. The native tray supports the external launcher’s toggle argument and an optional PT515-51 key listener. Verify live hardware, power transitions and upgrade behavior before retiring the older frontend.
-
-The Slint desktop offers **Auto** for both fan groups together. Cooling still offers independent per-group controls. **Game rules** can temporarily select Balanced or Eco. Selecting Auto manually hands fan decisions to firmware and leaves the manual GPU preference intact.
-
-See the [device checklist](device-support.md), [process boundary](process-boundary.md) and [measurement procedure](developer-guide.md#measuring-app-usage).
+| Area | Evidence required |
+| --- | --- |
+| Hardware validation | Verify [Safe Recovery](safe-recovery.md) on a PT515-51, including cancelled approval, sensor failure, disconnect, resume and return to firmware. |
+| Battery health | Compare Windows capacities with a real device. Keep charge limits disabled without a validated model-specific interface. |
+| Smart profiles | Check game detection, manual overrides, power transitions and frame capture in actual games. |
+| Device support | Use the [bring-up checklist](device-support.md#bring-up-checklist) for each Acer and ASUS model. Preserve read-only access until individually validated. |
+| Desktop quality | Review bilingual layout, mixed DPI, motion at 144 and 165 Hz, and the [benchmark matrix](performance-validation.md). |
+| Distribution | Verify a real upgrade and rollback on a clean Windows installation. Sign future builds when a publisher certificate is available. |

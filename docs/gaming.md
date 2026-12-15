@@ -7,7 +7,7 @@ Open **Performance**. Game detection, global shortcuts and Smart Cooling start o
 ## Set up a game
 
 1. While detection is off, enter the executable filename from Task Manager’s Details tab, such as `ExampleGame.exe`. Use the game itself if the launcher stays open after play. Select **Balanced** or **Eco**, then **Add**.
-2. Select **Preview**. Start the game and check the suggested profile before enabling automatic changes. A simple test is to enter `rimepilot-slint.exe` while the dashboard is open. Remove this test rule afterwards.
+2. Select **Preview**. Start the game and check the suggested profile before enabling automatic changes. A simple test is to enter `RimePilot.exe` while the dashboard is open. Remove this test rule afterwards.
 3. For automatic changes on the verified PT515-51, [enable control](user-guide.md), leave Turbo and select **Auto-apply**. These permissions last for the current session. Preview never grants control.
 4. Switch to **Off** to edit the list. Both Off and Preview release a temporary selection. When the last matching process closes, RimePilot restores the previous mode in the same control session. Ending control, closing the app or losing the client invokes [Safe Recovery](safe-recovery.md) instead. Saved mode preferences survive the game.
 5. Choosing a mode, fan setting or GPU overclock manually takes priority. Automatic changes pause in Preview. Re-select Auto-apply to resume. A successful hardware Turbo button activation also takes priority.
@@ -36,6 +36,8 @@ RimePilot uses [PID filtering](https://learn.microsoft.com/en-us/windows/win32/a
 - The worker considers the busiest of up to eight chains per batch, queues at most 4,096 events and reports up to 1,800 intervals per batch. Trace buffering delays updates. Very high rates, event loss, brief focus changes or games with multiple render surfaces can skew the results. Use the panel as a diagnostic guide.
 
 ## RGB Studio
+
+[View the lighting controls in Persian](images/slint-lighting-fa.png)
 
 ![Dusk palette preview in Persian](images/slint-rgb-fa.png)
 

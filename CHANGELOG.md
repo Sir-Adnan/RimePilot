@@ -1,5 +1,12 @@
 # RimePilot
 
+## 0.3.2 · 2026-12-14
+
+- Consolidated the Windows application into one six-package Rust workspace. The root build now runs the same Slint desktop as the MSI and portable ZIP.
+- Removed the browser client, demo, duplicate build paths and obsolete task installers. Restored `--identify` and `--status [FILE]` in the native executable.
+- New preferences live in the RimePilot folder. Existing native preferences and game rules import once. Only an approved controller imports hardware profiles. Original settings remain available.
+- Updated the build checks, documentation and release pipeline.
+
 ## 0.3.1 · 2026-12-14
 
 - Shipped the native Windows dashboard as a per-user MSI and portable x64 ZIP. Both packages include licensing notices and version information.
@@ -19,16 +26,16 @@
 - Reduced rendering behind matched game windows and skipped text formatting for hidden HUDs. Added a pointer timing test and simulated game coverage measurements.
 - Added optional PT515-51 button support in the native tray with `--predator-key`.
 
-- Added the bilingual [Quick panel](prototypes/slint/README.md#quick-panel-and-window-settings), dashboard placement restore, optional sign-in to tray and single-instance launch routing.
+- Added the bilingual [Quick panel](docs/native.md#quick-panel-and-window-settings), dashboard placement restore, optional sign-in to tray and single-instance launch routing.
 - Shared live fan duty geometry, skipped hidden plots in panel mode and added repeatable rendering and window tests.
 
 - Added bilingual Quick start, optional Windows Mica, three local theme slots and a [PT515-51 cooling diagram](docs/device-support.md#fan-layout).
-- Reduced dashboard redraw work, merged flat chart segments while preserving samples and added a [Smooth rendering check](prototypes/slint/test-motion.ps1).
+- Reduced dashboard redraw work, merged flat chart segments while preserving samples and added a [Smooth rendering check](scripts/test-motion.ps1).
 
 - Added the winged R, vector wordmark, Gaming typography with embedded Ario and Chakra Petch fonts, and motion-aware highlights on native cards, tabs and controls. Existing type selections are preserved.
 
 - Updated Slint navigation, paired thermal cards, motion and brand mark with a nine-size embedded Windows icon.
-- [Dashboard customization and Theme Studio](prototypes/slint/README.md#personalize-the-dashboard) add card swaps, battery visibility, a starting chart view, two editable accents, fonts, density and portable theme codes.
+- [Dashboard customization and Theme Studio](docs/native.md#personalize-the-dashboard) add card swaps, battery visibility, a starting chart view, two editable accents, fonts, density and portable theme codes.
 - The renderer continues sampling while the dashboard is covered and catches up on the chart when the dialog closes.
 
 - Native [gaming overlay](docs/gaming.md#gaming-overlay) with two sizes, four corners, optional frame capture, foreground session analysis and a 60-sample CSV export.
@@ -48,7 +55,7 @@
 
 - Slint starts a fresh CPU interval and clears stale temperatures and chart pins on resume.
 - [Native validation](docs/performance-validation.md) now measures open, minimized and tray usage, private memory trends and repeated renderer lifetimes. Separate scenarios cover a running game, battery and manual sleep.
-- [Native Slint preview](prototypes/slint/README.md) with six bilingual pages, interactive fan curves, keyboard preview, seven palettes and optional close or minimize to tray. The original build still uses WebView2.
+- [Native Slint preview](docs/native.md) with six bilingual pages, interactive fan curves, keyboard preview, seven palettes and optional close or minimize to tray. The original build still uses WebView2.
 - Slint reuses Rust device detection, read-only monitoring, utility checks and the separate hardware helper. Hiding to the tray unloads the renderer in monitoring mode and ends sensor-only access. Pending approval and active control keep the client resident.
 - The native dashboard now shows both fan groups, CPU and GPU temperatures, interactive load charts and a combined temperature history. Read sensors requests a dedicated read-only session on a verified laptop when standard access fails.
 - Auto returns both fan groups to firmware in a single controller update. The native overview also exposes Eco, Balanced and Turbo, subject to capability and power checks.
@@ -110,7 +117,7 @@
 - **Renamed to Rusty Predator** (it was Predator Lite). The program is now `RimePilot.exe`
   and the project is at <https://github.com/yavcsd/rusty-predator>. Settings move to
   `%APPDATA%\RustyPredator` at the first start. To update, see
-  [the installation guide](docs/installation.md#from-predator-lite-011-or-older).
+  [the installation guide](docs/installation.md#updating).
 
 ## 0.1.1 (2026-10-30)
 

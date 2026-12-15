@@ -9,9 +9,9 @@ A live Windows dashboard for your laptop, with cooling and performance controls 
 [![Windows CI](https://github.com/Sir-Adnan/RimePilot/actions/workflows/ci.yml/badge.svg)](https://github.com/Sir-Adnan/RimePilot/actions/workflows/ci.yml)
 [![License MIT](https://img.shields.io/badge/license-MIT-65ddff)](LICENSE)
 
-**Windows 10 & 11 x64** · **English / فارسی** · **0.3.1**
+**Windows 10 & 11 x64** · **English / فارسی** · **0.3.2**
 
-[**Download for Windows**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.1/RimePilot-0.3.1-x64.msi) · [Portable ZIP](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.1/RimePilot-0.3.1-x64.zip) · [Install & verify](docs/installation.md) · [Check your laptop](#supported-laptops) · [Build the app](#building-from-source) · [نمای فارسی](docs/images/slint-overview-fa.png)
+[**Download for Windows**](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.2/RimePilot-0.3.2-x64.msi) · [Portable ZIP](https://github.com/Sir-Adnan/RimePilot/releases/download/v0.3.2/RimePilot-0.3.2-x64.zip) · [Install & verify](docs/installation.md) · [Check your laptop](#supported-laptops) · [Build the app](#building-from-source) · [نمای فارسی](docs/images/slint-overview-fa.png)
 
 ![RimePilot native Windows dashboard](docs/images/slint-smooth.png)
 
@@ -42,21 +42,15 @@ With [Safe Recovery](docs/safe-recovery.md), RimePilot checks all three fan mode
 
 <p dir="rtl">برای استفاده از رابط راست‌به‌چپ، دکمهٔ «فارسی» را در نوار بالای برنامه انتخاب کنید. زبان و ظاهر دلخواه شما برای اجرای بعدی ذخیره می‌شود.</p>
 
-![RimePilot in Persian with simulated temperatures](docs/images/rimepilot-fa.png)
+![RimePilot in Persian with Amber](docs/images/slint-overview-fa.png)
 
 </details>
 
-## Try the demo
-
-Download the [source ZIP](https://github.com/Sir-Adnan/RimePilot/archive/refs/heads/main.zip), extract it and open [`ui/index.html`](ui/index.html) in a browser. Switch modes, adjust a curve and explore the themes. The demo simulates readings and runs without hardware access. Native window and tray actions require the Windows app.
-
 ## Supported laptops
 
-RimePilot checks the manufacturer and exact model before offering control. The [monitoring dashboard](docs/images/compatibility.png) shows Windows readings and a local inventory of individual features. Temperature and fan readings depend on verified hardware and Windows access.
+RimePilot checks the manufacturer and exact model before offering control. The [monitoring dashboard](docs/images/slint-monitor.png) shows Windows readings and a local inventory of individual features. Temperature and fan readings depend on verified hardware and Windows access.
 
-![Interactive temperature chart and live system metrics in the simulated dashboard](docs/images/charts.png)
-
-*Simulated data. Use the arrow keys to inspect samples and Escape to clear a selection.*
+![Interactive chart analysis](docs/images/slint-analysis.png)
 
 | Laptop | Current support |
 | --- | --- |
@@ -72,15 +66,15 @@ RimePilot checks the manufacturer and exact model before offering control. The [
 
 ![RimePilot in Pearl with live Windows readings and the native profile selector](docs/images/slint-overview.png)
 
-Try the [Rust and Slint build](prototypes/slint/README.md) for a live dashboard with CPU and GPU temperatures, interactive charts, fan curves, keyboard effects and seven palettes. New installations start in English with the Pearl theme and Smooth motion. Hover a profile to preview its animated wave, then pin a chart reading to compare CPU load and memory at the same instant. Start with `--inspect` to explore without enabling hardware control.
+Explore the [native dashboard](docs/native.md) for a live dashboard with CPU and GPU temperatures, interactive charts, fan curves, keyboard effects and seven palettes. New installations start in English with the Pearl theme and Smooth motion. Hover a profile to preview its animated wave, then pin a chart reading to compare CPU load and memory at the same instant. Start with `--inspect` to explore without enabling hardware control.
 
 **Jump straight to the data.** Press **Ctrl+K** and search in English or Persian. Open **Live analysis** to zoom from five minutes down to twelve seconds, pin a sample and compare CPU and GPU temperature peaks with their 95th percentiles.
 
-**Make the dashboard yours.** Drag CPU, memory and battery cards into place, give charts more room with Compact spacing or start with temperature history. [Theme Studio](prototypes/slint/README.md#personalize-the-dashboard) lets you pair two accents, choose a font, keep three looks in your gallery and share a favorite with a short code. Try the optional Mica background in Windows 11.
+**Make the dashboard yours.** Drag CPU, memory and battery cards into place, give charts more room with Compact spacing or start with temperature history. [Theme Studio](docs/native.md#personalize-the-dashboard) lets you pair two accents, choose a font, keep three looks in your gallery and share a favorite with a short code. Try the optional Mica background in Windows 11.
 
 **See how your game runs.** Choose a corner for the [gaming overlay](docs/gaming.md#gaming-overlay). Follow CPU and RAM usage, available temperatures and supported games’ frame times. Review slow frames after a match. Give your keyboard a new look with [RGB Studio](docs/gaming.md#rgb-studio).
 
-**Keep an eye on temperatures while you play.** Open the [Quick panel](prototypes/slint/README.md#quick-panel-and-window-settings) from Overview or the tray. Check temperatures, fans and system load in one floating window. Use the pin to keep it on top. Press **Esc** to return to the dashboard. Startup in the tray is optional.
+**Keep an eye on temperatures while you play.** Open the [Quick panel](docs/native.md#quick-panel-and-window-settings) from Overview or the tray. Check temperatures, fans and system load in one floating window. Use the pin to keep it on top. Press **Esc** to return to the dashboard. Startup in the tray is optional.
 
 ![RimePilot Quick panel](docs/images/slint-quick.png)
 
@@ -88,7 +82,7 @@ Try the [Rust and Slint build](prototypes/slint/README.md) for a live dashboard 
 
 **Pick a color right on the keyboard preview.** Choose a supported zone, drag across the color field or enter a hex value. Apply each change when ready.
 
-Open the dashboard normally. **Enable control → Continue** shows what will change before Windows asks for permission. Only the hardware helper runs as administrator. Open **System** for the [model catalog](docs/device-support.md), battery health, individual feature status and **Review report**. You decide whether to copy and share the report.
+Open the dashboard normally. **Enable control → Continue** shows what will change before Windows asks for permission. The dashboard stays at standard privileges. Open **System** for the [model catalog](docs/device-support.md), battery health, individual feature status and **Review report**. You decide whether to copy and share the report.
 
 Some Acer models restrict sensor access. On the verified PT515-51, start the app normally and choose **Read sensors** to request a read-only session with Windows approval. Unavailable temperatures are labeled and missing fan readings appear as dashes. **Enable control** can restore saved device settings and requires a separate approval.
 
@@ -96,17 +90,17 @@ Keep Smooth and turn on **Minimize to tray** in Quick start to release the monit
 
 ## Building from source
 
-Use PowerShell 7, Rust MSVC 1.95 or later, Visual Studio C++ Build Tools and a Windows SDK. [Native build details](prototypes/slint/README.md#try-it) include the graphics options and runtime requirements.
+Use PowerShell 7, Rust MSVC 1.95 or later, Visual Studio C++ Build Tools and a Windows SDK. [Native build details](docs/native.md#try-it) include the graphics options and runtime requirements.
 
 ```powershell
-.\prototypes\slint\build.ps1 -Test -Lint
-.\target\slint\release\rimepilot-slint.exe --inspect
+cargo build --release --locked
+.\target\release\RimePilot.exe --inspect
 ```
 
-The root Cargo executable builds the legacy WebView2 interface. The MSI and portable ZIP use Slint. The executable embeds the dashboard, icons and Persian font. English is the default. Select **فارسی** in the header to switch languages.
+The root build, MSI and portable ZIP use the same Rust and Slint desktop. The executable embeds the dashboard, icons and Persian font. English is the default. Select **فارسی** in the header to switch languages.
 
 > [!IMPORTANT]
-> The 0.3.1 packages are unsigned. [Compare their SHA-256 digests](docs/installation.md#install) before installing. The new interface and helper have been tested with simulated hardware. Live control still needs physical validation. Run a trusted build normally. Close other fan utilities before selecting **Enable hardware control**. The app checks for a few known tools by process name, so it can miss conflicts. Windows asks for approval to start a separate helper under the same account. That helper can restore previously saved settings and change hardware and power limits.
+> The 0.3.2 packages are unsigned. [Compare their SHA-256 digests](docs/installation.md#install) before installing. The new interface and helper have been tested with simulated hardware. Live control still needs physical validation. Run a trusted build normally. Close other fan utilities before selecting **Enable hardware control**. The app checks for a few known tools by process name, so it can miss conflicts. Windows asks for approval to start a separate helper under the same account. That helper can restore previously saved settings and change hardware and power limits.
 
 ## Keep it within reach
 
@@ -127,9 +121,7 @@ These shortcuts work inside the dashboard. In **Settings**, choose what happens 
 ## For developers
 
 ```powershell
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test --locked
+.\scripts\build.ps1 -Test -Lint
 ```
 
 See the [development roadmap](docs/roadmap.md) and [how to measure RimePilot’s resource use](docs/developer-guide.md#measuring-app-usage).
@@ -140,4 +132,4 @@ Read the [developer guide](docs/developer-guide.md), [device support plan](docs/
 
 ## Credits and license
 
-RimePilot builds on [Rusty Predator by yavcsd](https://github.com/yavcsd/rusty-predator) under the [MIT license](LICENSE). The interface uses [Lucide icons](ui/icons.js) [Chakra Petch and Ario](prototypes/slint/ui/fonts/README.md) and [Vazirmatn in the classic client](ui/OFL-Vazirmatn.txt). This independent project has no affiliation with Acer, ASUS or other laptop manufacturers.
+RimePilot builds on [Rusty Predator by yavcsd](https://github.com/yavcsd/rusty-predator) under the [MIT license](LICENSE). The interface uses [Lucide icons](assets/icons/LICENSE.txt) and [Chakra Petch and Ario](assets/fonts/README.md). This independent project has no affiliation with Acer, ASUS or other laptop manufacturers.

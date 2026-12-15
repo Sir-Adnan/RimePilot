@@ -3,7 +3,7 @@
 Everything RimePilot does goes through WMI methods that the laptop's BIOS exposes to Windows
 in the `ROOT\WMI` namespace. This page documents the calls as decoded and verified on a
 **Predator Triton 500 (PT515-51), BIOS V1.13**. It is written for developers of RimePilot and
-of other tools. The encodings live in [`src/protocol.rs`](../src/protocol.rs).
+of other tools. The encodings live in [`crates/core/src/protocol.rs`](../crates/core/src/protocol.rs).
 
 How it was decoded:
 - static analysis of Acer PredatorSense 3.0.3136 (`PSSvc.exe`, `PSAdminAgent.exe` and the UWP
@@ -26,7 +26,7 @@ No Acer code is included in this project.
   `AcerGamingFunction`, `uiInput` / `uiOutput` on `APGeAction`.
 - **Types:** getters take `uint32` and return `uint64`. Most setters take `uint64` and return
   `uint32`. `SetGamingKBBacklight` takes a `uint8[16]`. WMI passes 64-bit integers as strings,
-  which `src/wmi.rs` handles.
+  which `crates/hardware/src/wmi.rs` handles.
 - **Status:** byte 0 of every output is a status code. `AcerGamingFunction` uses 0 = OK,
   1 = unsupported, 2 = invalid parameter. `APGeAction` uses `0xE1` / `0xE2` for the same. The
   payload is `output >> 8`.

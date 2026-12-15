@@ -1,0 +1,88 @@
+import { Ink, Motion, Panel, Label, Action } from "../components/components.slint";
+import { Heat } from "../components/instruments.slint";
+
+// Logical fan groups, oriented as in the underside reference. Never infer
+// which physical GPU rotor produced an individual tachometer reading.
+component Group inherits Rectangle {
+    in property <bool> gpu;
+    in property <int> temperature;
+    in property <string> speeds;
+    private property <color> tone: gpu ? #f5ad91 : #b9a5ff;
+    private property <float> lift: point.has-hover ? 1 : 0;
+    animate lift {duration:Motion.glide; easing:ease-out;}
+    background: @linear-gradient(165deg,tone.with-alpha(0.13+0.08*lift),tone.with-alpha(0.02));
+    border-color: tone.with-alpha(0.32+0.35*lift); border-width: 1px; border-radius: 18px;
+    for i in root.gpu ? 2 : 1: Rectangle {
+        width: 112px; height: self.width; y: 22px;
+        x: parent.width / 2 - 56px + (root.gpu ? (i - 0.5)*133px : 0px);
+        border-radius: self.width / 2; background: #080b14;
+        border-width: 2px; border-color: root.tone.with-alpha(0.65);
+        Image {
+            source: @image-url("../../assets/icons/Blades.svg"); width: 96%; height: 96%;
+            transform-rotation: root.lift * 22deg;
+        }
+        Rectangle {width: 8px; height: self.width; border-radius: 4px; background: root.tone;}
+    }
+    Label {
+        height: 28px; y: 149px; color: root.tone; font-weight: 600; font-size: 19px;
+        font-family: Ink.typeface; text: (root.gpu ? "GPU   " : "CPU   ") + Ink.reading(root.temperature,true);
+    }
+    Label {
+        height: 24px; y: 181px; text: root.speeds + "  RPM";
+        font-family: Ink.typeface; color: #e6e9f4; font-size: 16px;
+    }
+    point := TouchArea {}
+}
+
+export component CoolingMap inherits FocusScope {
+    in property <Heat> heat;
+    in property <bool> fa;
+    callback close();
+    private property <bool> entered;
+    private property <float> reveal: entered ? 1 : 0;
+    animate reveal {duration:Motion.glide; easing:ease-out;}
+    init => {self.focus(); entered=true;}
+    key-pressed(e) => {if e.text==Key.Escape {root.close(); return accept;} return reject;}
+    Rectangle {background: #090b18aa;}
+    TouchArea {clicked => {root.close();}}
+    Panel {
+        width: 646px; height: 430px; y: (parent.height - self.height)/2 + 14px*(1 - root.reveal);
+        background: Ink.panel; border-radius: 22px;
+        TouchArea {}
+        Label {
+            y: 18px; height: 38px; width: 486px; x: root.fa ? 135px : 25px;
+            text: "Predator Triton 500   /   PT515-51"; font-family: Ink.typeface;
+            horizontal-alignment: root.fa ? right : left; color: Ink.white; font-weight: 600; font-size: 21px;
+        }
+        Action {
+            y: 20px; width: 38px; height: 34px; x: root.fa ? 20px : parent.width - 58px;
+            glyph: @image-url("../../assets/icons/X.svg"); description: root.fa ? "بستن" : "Close"; hit => {root.close();}
+        }
+        Rectangle {
+            width: parent.width - 48px; height: 267px; y: 69px;
+            background: @linear-gradient(140deg,#1d2132,#0e1321); border-radius: 18px;
+            for x0 in [33px,281px,416px]: Rectangle {
+                x: x0; width: 124px; y: 13px; height: 7px;
+                for i in 25: Rectangle {width: 2px; x: 5px*i; background: #556073; border-radius: 1px;}
+            }
+            Group {
+                x: 16px; width: 163px; y: 30px; height: 221px; temperature: root.heat.cpu;
+                speeds: root.heat.cpu-rpm<0 ? "—" : root.heat.cpu-rpm;
+            }
+            Group {
+                x: 236px; width: 346px; y: 30px; height: 221px; gpu: true; temperature: root.heat.gpu;
+                speeds: (root.heat.gpu-rpm<0 ? "—" : root.heat.gpu-rpm) + "   /   " + (root.heat.third<0 ? "—" : root.heat.third);
+            }
+            for i in 3: Rectangle {
+                x: 179px; y: 106px + i*11px; height: 4px; width: 57px;
+                background: @linear-gradient(90deg,#ad95ea,#ffa587);
+            }
+        }
+        Label {
+            width: parent.width - 48px; height: 60px; y: 351px; wrap: word-wrap;
+            horizontal-alignment: root.fa ? right : left; color: Ink.soft;
+            text: root.fa ? "نمای شماتیک از زیر دستگاه. دو عدد سرعت گرافیک به یک گروه تعلق دارند و ترتیب آن‌ها محل فیزیکی فن‌ها را مشخص نمی‌کند. خط تیره یعنی داده‌ای دریافت نشده است." :
+                "Schematic underside view. Both GPU readings belong to one group. Their order does not identify individual fan positions. A dash means no reading.";
+        }
+    }
+}

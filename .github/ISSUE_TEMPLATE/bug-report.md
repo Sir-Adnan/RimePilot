@@ -18,6 +18,4 @@ labels: bug
 **Optional attachments**
 Review reports and logs first. Remove any personal information.
 - Status report: `RimePilot.exe --status report.txt` (read-only).
-- If it is about buttons or modes, a debug log: create an empty file named `debug` in
-  `%APPDATA%\RustyPredator`, restart RimePilot, reproduce the problem, and attach
-  `%APPDATA%\RustyPredator\debug.log`.
+- For device support, use **System → Review report** and remove personal information.

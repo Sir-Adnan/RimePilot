@@ -1,0 +1,588 @@
+import "../assets/fonts/Ario-Dots1.ttf";
+import "../assets/fonts/ChakraPetch-Regular.ttf";
+import "../assets/fonts/ChakraPetch-SemiBold.ttf";
+import { Finder, CommandItem, CommandPalette } from "pages/finder.slint";
+export { Finder, CommandItem }
+import { StatusReceipt } from "components/status.slint";
+import { QuickPanel } from "pages/quick.slint";
+import { Wordmark } from "components/brand.slint";
+import { CoolingMap } from "pages/cooling-map.slint";
+import { Welcome } from "pages/welcome.slint";
+import { Studio, Deck, Look, Shelf } from "themes/style.slint";
+export { Studio, Deck, Look, Shelf }
+import { Personalize } from "pages/personalize.slint";
+import { Play, FrameBar, FrameReport } from "pages/play.slint";
+export { Play, FrameBar, FrameReport }
+export { Gaming, GameRule } from "pages/gaming.slint";
+export { Hsv, Editors, Knot, Curve, Lighting } from "components/editors.slint";
+import { AccessSheet } from "pages/access.slint";
+import { Navigation, Workspace, WorkspaceData, Entry, Feature } from "pages/workspace.slint";
+export { WorkspaceData, Entry, Feature }
+import { Wave, Motion, Ink, Label, Panel, Action, Symbol } from "components/components.slint";
+import { Profiles } from "pages/profiles.slint";
+import { Battery, ThermalCard, Heat } from "components/instruments.slint";
+import { Trace, Cursor, Chart, MiniChart } from "components/chart.slint";
+import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
+export { Trace, Cursor }
+
+export { Heat, Motion, Wave }
+export struct Reading { cpu: int, ram: int, capacity: string, battery: int, ac: int, charging: bool }
+
+export component Dashboard inherits Window {
+    title: "RimePilot";
+    icon: @image-url("../assets/icons/Wing.svg");
+    init => { Palette.color-scheme = Ink.light ? ColorScheme.light : ColorScheme.dark; }
+    changed theme => { Palette.color-scheme = Ink.light ? ColorScheme.light : ColorScheme.dark; }
+    out property <bool> light-canvas: Ink.light;
+    private property <bool> mica: Studio.mica;
+    callback material-changed();
+    changed mica => {root.material-changed();}
+    changed light-canvas => {if root.mica {root.material-changed();}}
+    background: Studio.material-active ? Ink.canvas.with-alpha(0.74) : Ink.canvas;
+    default-font-family: Ink.gaming && root.fa ? "Segoe UI" : Ink.typeface;
+    in property <bool> quick;
+    in property <bool> remember: true;
+    in property <int> login: -1;
+    in property <int> predator: -1;
+    in property <string> version;
+    callback panel(bool);
+    callback reset-window();
+    callback update-done();
+    no-frame: true; resize-border-width: quick ? 0px : 6px;
+    min-width: quick ? 404px : 820px; min-height: quick ? 280px : 580px;
+    preferred-width: quick ? 404px : 1060px; preferred-height: quick ? 280px : 700px;
+    max-width: quick ? 404px : 32768px; max-height: quick ? 280px : 32768px;
+    in-out property <bool> panel-pinned: true;
+    always-on-top: quick && panel-pinned;
+    in-out property <int> page;
+    in-out property <bool> welcome;
+    in property <bool> triton-map;
+    in-out property <bool> show-map;
+    callback dismiss-guide(int);
+    callback park-preference();
+    in-out property <int> theme <=> Ink.saved-theme;
+    in property <WorkspaceData> workspace;
+    in property <[string]> sensors;
+    in property <string> notice;
+    callback navigate(int);
+    callback choose(int, int, string);
+    in-out property <int> access;
+    in property <bool> scanning;
+    in property <string> competing;
+    in property <string> report;
+    in property <[Feature]> features;
+    in property <string> profile-key;
+    in property <int> health: -1;
+    in property <string> capacity-pair;
+    in property <bool> health-busy;
+    callback read-health();
+    callback confirm-access();
+    callback connect-device();
+    callback release-device();
+    callback read-device();
+    callback retry();
+    callback palette(int);
+    in property <Heat> heat;
+    callback display-gpu(int);
+    callback record-heat();
+    callback receive();
+    callback poll-device();
+    callback refresh-chart();
+    callback reset-history();
+    callback resume-device();
+    in property <string> device;
+    in property <string> renderer;
+    in property <bool> fa;
+    in property <Reading> data;
+    in property <Trace> cpu;
+    in property <Trace> ram;
+    in property <Cursor> cursor;
+    in property <int> extent: 4;
+    in property <int> span: 60;
+    in property <bool> can-hide;
+    in property <bool> close-tray;
+    in property <bool> minimize-tray;
+    in property <bool> paused;
+    in property <bool> game-covered;
+    in property <Reading> game-sample;
+    in property <Heat> game-heat;
+    changed game-covered => {
+        if !root.game-covered && !root.paused {
+            if Play.open && root.page == 2 {Play.refresh();}
+            if root.thermal && root.page == 0 && !root.covered {root.refresh-chart();}
+        }
+    }
+    in-out property <int> quality <=> Motion.quality;
+    out property <bool> smooth: Motion.smooth;
+    in property <bool> turbo-ready;
+    in-out property <bool> thermal;
+    in property <int> sequence;
+    in property <float> stride;
+    in property <int> previous-extent;
+    changed thermal => { root.inspect(-1,true); root.refresh-chart(); }
+
+    callback language();
+    callback motion(int);
+    callback to-tray();
+    callback minimize-window();
+    callback exit-app();
+    callback inspect(float, bool);
+    callback range(int);
+    callback step(int);
+    callback sample();
+    callback pause(bool);
+    Timer { interval: 1s; running: Play.enabled; triggered => { Play.tick(); } }
+    changed paused => { if (!root.paused && Play.open) {Play.refresh();} }
+    changed minimized => { if (root.minimized && root.minimize-tray && root.can-hide) { root.to-tray(); } else { root.pause(root.minimized); } }
+    Timer {
+        interval: root.smooth ? 1s : 2s;
+        running: !root.paused && !root.minimized;
+        triggered => { root.sample(); }
+    }
+    Timer {
+        interval: 2s;
+        running: !root.paused && !root.minimized;
+        triggered => {root.poll-device();}
+    }
+    private property <int> chart-changes;
+    private property <float> chart-transition: chart-changes;
+    animate chart-transition {duration: Motion.glide; easing:cubic-bezier(0.17,0.76,0.25,1);}
+    private property <float> reveal: clamp(chart-changes - chart-transition,0,1);
+    changed expanded => {chart-changes += 1;}
+    private property <bool> about;
+    private property <bool> credits;
+    pure callback font-license() -> string;
+    changed about => {root.credits=false;}
+    in-out property <bool> motion-open;
+    // Enter once, without an input-blocking splash or an idle animation loop.
+    in-out property <bool> launched <=> Motion.launched;
+    private property <float> arrival: launched || !smooth || covered || game-covered ? 0 : 1;
+    animate arrival {duration: root.smooth && !root.covered && !root.game-covered ? 520ms : 0ms; easing: cubic-bezier(0.17,0.82,0.19,1);}
+    private property <color> palette-key: Ink.gold;
+    private property <int> palettes;
+    changed palette-key => { if launched && !paused && !game-covered {palettes += 1;} }
+    private property <float> palette-progress: palettes;
+    animate palette-progress {duration: root.smooth ? 490ms : Motion.fast; easing: cubic-bezier(0.21,0.62,0.32,1);}
+    private property <float> wash: clamp(palettes - palette-progress,0,1);
+    private property <int> changes;
+    private property <float> transition: changes;
+    animate transition { duration: Motion.glide; easing: cubic-bezier(0.15,0.77,0.21,1); }
+    changed quick => {changes += 1;}
+    changed page => {analysis = false; explanation = ""; changes += 1; motion-open = false; }
+    private property <float> entering: clamp(changes - transition,0,1);
+    // Cached surfaces must land on the physical pixel grid at fractional DPI.
+    // Only round the settled geometry. Arrival and hover remain subpixel.
+    private property <physical-length> pixel: 1px;
+    pure function snap(v:length) -> length {
+        return round(v / 1px * (root.pixel / 1phx)) / (root.pixel / 1phx) * 1px;
+    }
+    private property <length> pad: snap(max(19px,(self.width - 1340px) / 2, self.width * 0.047));
+    private property <length> space: self.width - pad * 2;
+    private property <length> gap: snap(Studio.current.compact ? 9px : clamp(self.width * 0.016, 12px, 24px));
+    private property <length> card: snap(Studio.deck.hide ? (space - gap) / 2 : (space - gap * 2) / 3);
+    out property <bool> covered: root.quick || root.paused || root.minimized || root.commands-open || root.about || root.show-map || root.welcome || root.access != 0 || Studio.sheet > 0;
+    changed covered => {if !root.covered && root.page==0 {root.refresh-chart();}}
+    pure function place(item:int) -> length {
+        return Studio.position(Studio.deck.order,item,Studio.deck.hide) * (root.card + root.gap);
+    }
+    private property <length> heading: snap(Studio.current.compact ? 36px : clamp(self.height * 0.068, 37px, 59px));
+    private property <length> hero: snap(Studio.current.compact ? 140px : clamp((self.height - 130px) * 0.29, 140px, 270px));
+    private property <length> top: snap(65px) + heading + hero;
+    private property <length> tiles: snap(clamp((self.height - 100px) * 0.26, 125px, 236px));
+    private property <length> lower: top + tiles + heading;
+    private property <length> content-height: self.height - lower - snap(34px);
+    in-out property <bool> expanded;
+    in-out property <bool> analysis;
+    in-out property <int> zoom-span;
+    out property <int> plot-span: analysis && zoom-span > 0 ? zoom-span : span;
+    changed plot-span => {if !root.covered && root.page==0 {root.refresh-chart();}}
+    changed analysis => {
+        root.inspect(-1,true);
+        if !root.analysis {root.zoom-span=0; if !root.expanded {root.thermal=false;}}
+        root.chart-changes += 1;
+    }
+    private property <string> explanation;
+    in-out property <int> confirmations;
+    in-out property <bool> commands-open;
+    function open-finder() {
+        if !root.covered && !root.motion-open {root.commands-open=true;}
+    }
+    function run(id: string) {
+        root.commands-open=false;
+        keys.focus();
+        if id=="overview" || id=="analysis" || id=="heat" {
+            root.navigate(0);
+            root.analysis=id!="overview";
+            root.thermal=id=="heat";
+            root.expanded=id=="heat";
+        }
+        if id=="cooling" {root.navigate(1);}
+        if id=="performance" || id=="overlay" {Play.open=id=="overlay"; root.navigate(2);}
+        if id=="lighting" {root.navigate(3);}
+        if id=="system" {root.navigate(4);}
+        if id=="settings" {root.navigate(5);}
+        if id=="themes" || id=="gallery" || id=="layout" {Studio.open(id=="layout" ? 1 : id=="themes" ? 2 : 3);}
+        if id=="guide" {root.welcome=true;}
+        if id=="quick" {root.panel(true);}
+        if id=="about" {root.about=true;}
+    }
+    forward-focus: keys;
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if !root.covered && !root.motion-open && e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift
+                && (e.text == "k" || e.text == "K" || e.text == "ن") {
+                root.open-finder(); return accept;
+            }
+            return reject;
+        }
+        key-pressed(e) => {
+            if root.analysis && !root.covered && e.text == Key.Escape {
+                if root.cursor.pinned {root.inspect(-1,true);} else {root.analysis=false;}
+                return accept;
+            }
+            if (root.quick && e.text == Key.Escape) {root.panel(false); return accept;}
+            if e.modifiers.control && e.modifiers.shift && (e.text == "m" || e.text == "M") {
+                root.panel(!root.quick); return accept;
+            }
+            if e.modifiers.control && e.modifiers.shift && (e.text == "h" || e.text == "H") && root.can-hide {
+                root.to-tray(); return accept;
+            }
+            if !root.covered && e.modifiers.control && e.text == "," {root.navigate(5); return accept;}
+            return reject;
+        }
+    if root.quick: QuickPanel {
+        pinned <=> root.panel-pinned;
+        opacity: 1 - root.entering * 0.48;
+        fa: root.fa; heat: root.heat; state: root.workspace; turbo-ready: root.turbo-ready;
+        cpu: root.data.cpu; ram: root.data.ram; battery: root.data.battery; ac: root.data.ac;
+        notice: root.notice; can-hide: root.can-hide;
+        expand => {root.panel(false);}
+        park => {root.to-tray();}
+        choose(i) => {root.choose(i,0,"");}
+    }
+    if !root.quick && root.page > 0: Workspace {
+        x: root.pad; y: 68px + 15px * root.entering; height: parent.height - 102px; width: root.space;
+        opacity: 1 - root.entering * 0.55;
+        page: root.page; fa: root.fa; data: root.workspace; device: root.device;
+        sensors: root.sensors; notice: root.notice;
+        features: root.features; profile-key: root.profile-key;
+        health: root.health; capacity-pair: root.capacity-pair; health-busy: root.health-busy;
+        review => {root.access=5;}
+        guide => {root.welcome=true;}
+        triton-map: root.triton-map;
+        open-map => {root.show-map=true;}
+        read-device => {root.read-device();}
+        choose(i,n,text) => {root.choose(i,n,text);}
+        connect-device => {root.connect-device();}
+        release-device => {root.release-device();}
+        retry => {root.retry();}
+        theme(n) => {root.palette(n);}
+    }
+    if !root.quick && root.page == 0 && root.analysis: Rectangle {
+        width: root.space; x: root.pad; y: 62px + 9px * root.reveal; height: parent.height - 98px;
+        opacity: 1 - root.reveal * 0.6;
+        Label {
+            y: 0px; height: 44px; width: parent.width; horizontal-alignment: root.fa ? right : left;
+            text: root.fa ? "تحلیل زنده" : "Live analysis"; color: Ink.white; font-family: Ink.heading(root.fa);
+            font-size: 21px; font-weight: 600;
+        }
+        Label {
+            width: parent.width - 320px; y: 0px; height: 44px; font-size: 12px;
+            text: root.fa ? "بزرگ‌نمایی با چرخ ماوس   ·   سنجاق با کلیک" : "Scroll to zoom   ·   Click to pin   ·   ←  →  Step";
+        }
+        Action {
+            height: 32px; width: 122px; x: root.fa ? 0px : parent.width - self.width; y: 6px;
+            label: root.fa ? "بازگشت" : "Back"; primary: true; with-icon: true;
+            glyph: @image-url("../assets/icons/WindowBack.svg"); hit => {root.analysis = false;}
+        }
+        Chart {
+            y: 52px; height: parent.height - self.y; large: true;
+            thermal <=> root.thermal; sequence: root.sequence; stride: root.stride; previous-extent: root.previous-extent;
+            fa: root.fa; cpu: root.cpu; ram: root.ram; cursor: root.cursor; span: root.plot-span; extent: root.extent;
+            latest-cpu: root.thermal ? root.heat.cpu : root.data.cpu; latest-ram: root.thermal ? root.heat.gpu : root.data.ram;
+            inspect(x,pin) => {root.inspect(x,pin);}
+            step(dir) => {root.step(dir);}
+            zoom(s) => {root.zoom-span=s;}
+        }
+    }
+    if !root.quick && root.page == 0 && !root.analysis: Rectangle {
+        x: root.pad; width: root.space;
+        opacity: 1 - root.entering * 0.48 - root.arrival * 0.58;
+        y: 8px * root.entering + 11px * root.arrival;
+        Profiles {
+            y: root.snap(65px); height: root.hero; paused: root.covered || root.game-covered;
+            data: root.workspace; fa: root.fa; turbo-ready: root.turbo-ready;
+            choose(i) => {root.choose(i,0,"");}
+            explain(reason) => { if root.workspace.can-enable {root.connect-device();} else {root.explanation = reason; reset.restart();} }
+        }
+        Rectangle {
+            y: root.top - root.heading; height: root.heading;
+            Label {
+                width: parent.width; color: Ink.white; font-weight: 600; font-size: 17px; font-family: Ink.heading(root.fa);
+                horizontal-alignment: root.fa ? right : left; text: root.fa ? "دمای قطعات" : "Thermals";
+            }
+            Rectangle {x: root.fa ? parent.width - 97px : 88px; height: 17px; width: 1px; background: Ink.edge;}
+            Label {
+                width: parent.width - 218px; horizontal-alignment: root.fa ? right : left; font-size: 12px;
+                text: root.heat.system >= 0 ? (root.fa ? "سیستم  " : "System  ") + root.heat.system + "°C" : root.device;
+            }
+            Action {
+                x: root.fa ? 0px : parent.width - self.width; width: 128px; height: 30px; with-icon: true; primary: true;
+                background: self.hovered ? Ink.tint : transparent;
+                glyph: @image-url("../assets/icons/Fan.svg"); label: root.fa ? "کنترل فن" : "Fan controls"; hit => {root.navigate(1);}
+            }
+            if root.workspace.pending: Rectangle {
+                x: root.fa ? 135px : parent.width - self.width - 135px;
+                width: 224px; height: 30px; border-radius: 9px; background: Ink.tint;
+                Label {color: Ink.gold; font-weight: 600; text: root.workspace.checking ? (root.fa ? "در حال بررسی دستگاه…" : "Verifying device…") : (root.fa ? "در انتظار تأیید ویندوز…" : "Waiting for Windows…");}
+            }
+            if root.workspace.can-enable || root.workspace.live: Action {
+                x: root.fa ? 132px : parent.width - self.width - 132px; width: 138px; height: 30px; with-icon: true; filled: !root.workspace.live; primary: true; available: !root.workspace.busy;
+                glyph: @image-url("../assets/icons/Shield.svg"); label: root.workspace.live ? (root.fa ? "پایان کنترل" : "End control") : (root.fa ? "فعال‌سازی کنترل" : "Enable control");
+                hit => { if root.workspace.live {root.release-device();} else {root.connect-device();} }
+            }
+            if root.workspace.can-read || root.workspace.observing || root.workspace.retry: Action {
+                width: 149px; height: 30px; primary: true;
+                private property <length> offset: root.workspace.can-enable ? 277px : 132px;
+                x: root.fa ? offset : parent.width - self.width - offset; with-icon: true;
+                glyph: root.workspace.can-read || root.workspace.observing ? @image-url("../assets/icons/Thermal.svg") : @image-url("../assets/icons/Refresh.svg");
+                label: root.workspace.can-read ? (root.fa ? "خواندن حسگرها" : "Read sensors") : root.workspace.observing ? (root.fa ? "پایان دسترسی حسگر" : "End sensor access") : (root.fa ? "بررسی حسگرها" : "Retry sensors");
+                hit => {if (root.workspace.can-read || root.workspace.observing) {root.read-device();} else {root.retry();}}
+            }
+        }
+        for i in 2: ThermalCard {
+            width: root.snap((parent.width - root.gap) / 2); x: (i == 0) == (root.fa != Studio.deck.flip) ? parent.width - self.width : 0px;
+            y: root.top + (10px + i * 6px) * (root.entering + root.arrival); height: root.tiles; fa: root.fa; paused: root.covered || root.game-covered;
+            gpu: i == 1; value: i == 0 ? root.heat.cpu : root.heat.gpu;
+            duty: i == 0 ? root.heat.cpu-duty : root.heat.gpu-duty;
+            rpm: i == 0 ? root.heat.cpu-rpm : root.heat.gpu-rpm;
+            open => {root.expanded = true; root.thermal = true;}
+        }
+        Rectangle {
+            y: root.lower - root.heading; height: root.heading;
+            Action {
+                x: root.fa ? parent.width - self.width : 0px; width: 177px; height: 31px;
+                primary: true; background: self.hovered ? Ink.tint : transparent;
+                glyph: @image-url("../assets/icons/Pulse.svg"); with-icon: true;
+                label: root.expanded ? (root.fa ? "نمودارهای مصرف" : "Resource cards") : (root.fa ? "تاریخچهٔ دما" : "Temperature history");
+                hit => {root.expanded = !root.expanded; root.thermal = root.expanded;}
+                Symbol {
+                    x: root.fa ? 0 : parent.width - self.width; width: 14px; tone: Ink.gold; source: @image-url("../assets/icons/Down.svg");
+                    transform-rotation: root.expanded ? 180deg : 0deg; animate transform-rotation {duration: Motion.glide;}
+                }
+            }
+            Action {
+                width: 110px; height: 29px; x: root.fa ? parent.width - self.width - 184px : 184px;
+                label: root.fa ? "تحلیل" : "Analyze"; primary: true; with-icon: true;
+                glyph: @image-url("../assets/icons/Analyze.svg"); hit => {root.analysis = true;}
+            }
+            Label {
+                width: parent.width - 556px; x: root.fa ? 253px : 303px; font-size: 12px; horizontal-alignment: root.fa ? left : right;
+                text: root.heat.third >= 0 ? (root.fa ? "فن سوم    " : "Fan 3    ") + root.heat.third + " RPM" + (root.heat.third-duty >= 0 ? "  ·  " + root.heat.third-duty + "%" : "")
+                    : root.cursor.pinned ? (root.fa ? "برای برداشتن سنجاق، دوباره کلیک کنید" : "Click again to unpin")
+                    : root.fa ? "مشاهده با حرکت ماوس  ·  سنجاق با کلیک" : "Hover to inspect  ·  Click to pin";
+            }
+            Action {
+                width: 112px; height: 29px; x: root.fa ? 125px : parent.width - self.width - 125px;
+                with-icon: true; glyph: @image-url("../assets/icons/WindowBack.svg"); primary: true;
+                label: root.fa ? "پنل سریع" : "Quick panel";
+                hit => {root.panel(true);}
+            }
+            Action {
+                width: 119px; height: 29px; x: root.fa ? 0px : parent.width - self.width;
+                with-icon: true; glyph: @image-url("../assets/icons/Layout.svg"); primary: true;
+                label: root.fa ? "چیدمان" : "Customize";
+                hit => {Studio.open(1);}
+            }
+        }
+        if !root.expanded: Rectangle {
+            y: root.lower + 7px * root.reveal; height: root.content-height; opacity: 1 - root.reveal * 0.75;
+            for i in 2: MiniChart {
+                width: root.card; x: root.fa ? parent.width - self.width - root.place(i) : root.place(i); fa: root.fa;
+                memory: i == 1; trace: i == 0 ? root.cpu : root.ram;
+                cursor: root.cursor; span: root.span; extent: root.extent;
+                sequence: root.sequence; stride: root.stride; previous-extent: root.previous-extent;
+                latest: i == 0 ? root.data.cpu : root.data.ram;
+                caption: i == 1 ? root.data.capacity : root.data.cpu < 0 ? (root.fa ? "دریافت نمونه…" : "Sampling…") : (root.fa ? "میانگین  " : "Average  ") + Ink.reading(root.cpu.mean,false);
+                inspect(x,pin) => {root.inspect(x,pin);}
+                step(dir) => {root.step(dir);}
+            }
+        }
+        if root.expanded: Chart {
+            width: root.card * 2 + root.gap;
+            x: !Studio.deck.hide && (root.fa != (root.place(2)==0px)) ? parent.width - self.width : 0;
+            y: root.lower + 7px * root.reveal; height: root.content-height; opacity: 1 - root.reveal * 0.75;
+            thermal <=> root.thermal; sequence: root.sequence; stride: root.stride; previous-extent: root.previous-extent;
+            fa: root.fa; cpu: root.cpu; ram: root.ram; cursor: root.cursor; span: root.span; extent: root.extent;
+            latest-cpu: root.thermal ? root.heat.cpu : root.data.cpu; latest-ram: root.thermal ? root.heat.gpu : root.data.ram;
+            inspect(x,pin) => {root.inspect(x,pin);}
+            step(dir) => {root.step(dir);}
+            range(s) => {root.range(s);}
+        }
+        if !Studio.deck.hide: Battery {
+            x: root.expanded ? (root.fa != (root.place(2)==0px) ? 0px : parent.width - self.width) : (root.fa ? parent.width - self.width - root.place(2) : root.place(2)); width: root.card; y: root.lower; height: root.content-height;
+            fa: root.fa; value: root.data.battery; ac: root.data.ac; charging: root.data.charging; paused: root.covered || root.game-covered;
+        }
+    }
+    reset := Timer { running: false; interval: 5s; triggered => {root.explanation = ""; self.running = false;} }
+    if !root.quick: Rectangle {
+        x: root.pad; width: root.space; height: 34px; y: parent.height - 34px;
+        Label {
+            width: parent.width - (receipt.on-screen ? 241px : 0px); x: root.fa ? parent.width - self.width : 0px; font-size: 12px; horizontal-alignment: root.fa ? right : left;
+            color: root.explanation != "" || root.notice != "" ? Ink.gold : Ink.dim;
+            text: root.explanation != "" ? root.explanation : root.notice != "" ? root.notice :
+                root.heat.windows ? (root.fa ? "دمای گرافیک از ویندوز" : "GPU temperature via Windows") + "     ·     " + root.workspace.probe : root.workspace.probe;
+        }
+    }
+    receipt := StatusReceipt {
+        confirmations: root.confirmations;
+        x: root.fa ? root.pad : parent.width - root.pad - self.width;
+        y: parent.height - 34px; height: 34px; width: 231px;
+        fa: root.fa; state: root.workspace;
+        suppressed: root.covered || root.game-covered || root.explanation != "" || root.workspace.pending;
+    }
+    if about: FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { root.about = false; return accept; }
+            return reject;
+        }
+        Rectangle { background: #070606cd; }
+        y: 52px; height: parent.height - 52px;
+        TouchArea { clicked => { root.about = false; } }
+        Panel {
+            width: root.credits ? 580px : 398px; height: root.credits ? 442px : 276px;
+            TouchArea {}
+            Wordmark {y: 3px; width: 207px;}
+            Label { y: 62px; height: 24px; text: root.credits ? "Ario  ·  Chakra Petch    /    SIL OFL 1.1" : "RimePilot " + root.version + "   /   " + root.renderer; }
+            if !root.credits: AboutSlint { y: 94px; height: 110px; width: 300px; }
+            if root.credits: TextEdit {
+                width: parent.width - 44px; height: 275px; y: 94px;
+                text: root.font-license(); read-only: true;
+            }
+            Action {
+                x: parent.width / 2 - 162px; width: 156px; height: 36px; y: parent.height - 58px; primary: true;
+                label: root.credits ? (root.fa ? "بازگشت" : "Back") : (root.fa ? "مجوز فونت" : "Font license");
+                hit => {root.credits=!root.credits;}
+            }
+            Action { x: parent.width / 2 + 6px; width: 156px; height: 36px; y: parent.height - 58px; filled: true; label: root.fa ? "بستن" : "Close"; hit => { root.about = false; } }
+        }
+    }
+
+    if !root.quick: Rectangle {
+        height: 52px; y: 0px; background: Ink.panel;
+        // Reuse the navigation strip while the charts glide underneath.
+        cache-rendering-hint: Motion.smooth;
+        Rectangle { y: 51px; height: 1px; background: Ink.edge; }
+        WindowMoveArea {
+            x: 6px; width: parent.width - 384px;
+            Wordmark {x: 4px; arrival: root.arrival;}
+        }
+        Navigation {
+            width: min(parent.width - 541px, 742px); x: 150px + (parent.width - 541px - self.width) * 0.62;
+            page: root.page; fa: root.fa; go(p) => {root.navigate(p);}
+        }
+        Action {
+            x: parent.width - 381px; width: 31px; height: 31px; primary: true; background: self.hovered ? Ink.tint : transparent;
+            description: root.fa ? "فرمان‌ها  Ctrl + K" : "Commands  Ctrl + K"; glyph: @image-url("../assets/icons/Search.svg");
+            hit => {root.open-finder();}
+            if self.hovered: Rectangle {
+                y: 38px; width: 75px; height: 25px; border-radius: 7px; background: Ink.panel;
+                Label {text: "Ctrl + K"; color: Ink.white; font-size: 12px;}
+            }
+        }
+        Action {
+            x: parent.width - 348px; width: 70px; height: 31px; primary: true;
+            border-color: Ink.edge; border-width: 1px;
+            label: root.fa ? ["روان","استاندارد","سبک"][root.quality] : ["Smooth","Standard","Lite"][root.quality];
+            description: root.fa ? "سطح انیمیشن" : "Motion quality";
+            hit => { root.motion-open = !root.motion-open; }
+        }
+        Action {
+            x: parent.width - 278px; height: 32px; width: 30px;
+            description: root.fa ? "درباره" : "About"; glyph: @image-url("../assets/icons/Info.svg");
+            primary: root.about; hit => { root.about = !root.about; }
+        }
+        Action {
+            x: parent.width - 247px; height: 32px; width: 61px;
+            border-color: Ink.edge; border-width: 1px;
+            label: root.fa ? "EN" : "فارسی"; hit => { root.language(); }
+        }
+        Rectangle { x: parent.width - 181px; height: 18px; width: 1px; background: Ink.edge; }
+        if root.welcome: Rectangle {
+            x: 150px; width: parent.width - 331px; background: Ink.panel;
+            WindowMoveArea {}
+        }
+        if root.can-hide: Action {
+            x: parent.width - 174px; width: 38px; height: 34px; glyph: @image-url("../assets/icons/Tray.svg");
+            description: root.fa ? "انتقال به کنار ساعت" : "Hide to tray";
+            hit => { root.to-tray(); }
+            if self.hovered: Rectangle {
+                y: 38px; height: 28px; width: root.fa ? 152px : 100px;
+                background: Ink.panel; border-radius: 8px;
+                Label { text: root.fa ? "انتقال به کنار ساعت" : "Hide to tray"; color: Ink.white; }
+            }
+        }
+        Action {
+            x: parent.width - 131px; width: 38px; height: 34px; glyph: @image-url("../assets/icons/WindowDown.svg");
+            description: root.minimize-tray && root.can-hide ? (root.fa ? "کوچک کردن کنار ساعت" : "Minimize to tray") : (root.fa ? "کوچک کردن" : "Minimize");
+            hit => { if root.minimize-tray && root.can-hide {root.to-tray();} else {root.minimize-window();} }
+        }
+        Action {
+            x: parent.width - 89px; width: 38px; height: 34px;
+            glyph: root.maximized ? @image-url("../assets/icons/WindowBack.svg") : @image-url("../assets/icons/WindowFull.svg");
+            description: root.fa ? "تغییر اندازه" : "Maximize or restore";
+            hit => { root.maximized = !root.maximized; }
+        }
+        Action {
+            x: parent.width - 47px; width: 38px; height: 34px; glyph: @image-url("../assets/icons/X.svg"); danger: true;
+            description: root.close-tray && root.can-hide ? (root.fa ? "انتقال به کنار ساعت" : "Hide to tray") : (root.fa ? "خروج" : "Exit"); hit => { root.exit-app(); }
+        }
+    }
+    }
+    if !root.quick && (root.wash > 0 || root.arrival > 0): Rectangle {
+        height: 2px; y: 50px; clip: true;
+        private property <float> progress: 1 - max(root.wash, root.arrival);
+        Rectangle {
+            width: parent.width * 0.54;
+            x: (parent.width + self.width) * (root.fa ? 1 - parent.progress : parent.progress) - self.width;
+            background: @linear-gradient(90deg, Ink.gold.with-alpha(0), Ink.gold 44%, Ink.rose 61%, Ink.rose.with-alpha(0));
+        }
+    }
+    if root.commands-open: CommandPalette {fa: root.fa; run(id) => {root.run(id);}}
+    if motion-open: FocusScope {
+        init => {self.focus();}
+        key-pressed(e) => {if (e.text == Key.Escape) {root.motion-open = false; return accept;} return reject;}
+        TouchArea {clicked => {root.motion-open = false;}}
+        Panel {
+            width: 211px; height: 136px; x: root.width - 378px; y: 46px;
+            background: Ink.panel;
+            for name[i] in root.fa ? ["روان","استاندارد","سبک"] : ["Smooth","Standard","Lite"]: Action {
+                y: 8px + 41px * i; width: parent.width - 16px; height: 38px;
+                label: name; primary: root.quality == i;
+                hit => {root.motion(i); root.motion-open = false;}
+            }
+        }
+    }
+    if root.show-map && root.triton-map: CoolingMap {
+        fa: root.fa; heat: root.heat;
+        close => {root.show-map=false;}
+    }
+    if root.welcome: Welcome {
+        y: 52px; height: parent.height - 52px; width: parent.width;
+        fa: root.fa; device: root.device; status: root.workspace.probe;
+        park: root.minimize-tray; tray-ready: root.can-hide;
+        toggle-park => {root.park-preference();}
+        language => {root.language();}
+        motion(n) => {root.motion(n);}
+        done(p) => {root.dismiss-guide(p);}
+    }
+    if Studio.sheet > 0: Personalize {fa: root.fa;}
+    if root.access > 0: AccessSheet {
+        width: parent.width; height: parent.height;
+        kind: root.access; fa: root.fa; device: root.device; scanning: root.scanning;
+        competing: root.competing; report: root.report;
+        close => {root.access = 0;}
+        proceed => {root.confirm-access();}
+    }
+}

@@ -1,0 +1,225 @@
+import { Studio } from "../themes/style.slint";
+
+export struct Wave { w: int, h: int, phase: float, tone: color }
+export global Motion {
+    in-out property <bool> launched;
+    in-out property <Wave> wave;
+    in-out property <image> texture;
+    pure callback stroke(string,int,int,float,int,int,color) -> image;
+    pure callback ribbon(int,int,float,color) -> image;
+    pure callback duty-ring(int) -> string;
+    in-out property <int> quality;
+    out property <bool> smooth: quality == 0;
+    out property <duration> fast: smooth ? 205ms : quality == 1 ? 95ms : 0ms;
+    out property <duration> glide: smooth ? 380ms : quality == 1 ? 140ms : 0ms;
+}
+
+export global Ink {
+    out property <bool> gaming: Studio.current.face == 3;
+    out property <string> typeface: ["Segoe UI","Tahoma","Calibri","Chakra Petch"][Studio.current.face];
+    public pure function heading(fa:bool) -> string {
+        return gaming && fa ? "Ario" : typeface;
+    }
+    in-out property <int> saved-theme: 6;
+    out property <int> theme: Studio.sheet > 0 ? Studio.draft.base : saved-theme;
+    out property <bool> light: theme == 6;
+    out property <color> canvas: light ? #f2f3f8 : theme == 1 ? #100f16 : theme == 2 ? #0c1311 : theme == 3 ? #160f11 : theme == 4 ? #0c1016 : theme == 5 ? #000 : #101014;
+    out property <color> panel: light ? #ffffff : theme == 5 ? #0d0d0d : canvas.brighter(0.59);
+    out property <color> tint: gold.with-alpha(0.14);
+    out property <color> white: light ? #191c30 : #faf7f2;
+    out property <color> soft: light ? #39435a : #dedde3;
+    out property <color> dim: light ? #57627a : #aaaab7;
+    public pure function base-accent(base:int) -> color {
+        return base == 6 ? #5345ba : base == 1 ? #c8affe : base == 2 ? #80e0bf : base == 3 ? #ff9985 : base == 4 ? #94c7ff : base == 5 ? #f1eee6 : #ffb975;
+    }
+    out property <color> preset-accent: base-accent(theme);
+    out property <color> gold: Studio.current.custom ? Studio.readable(Studio.current.accent,light) : preset-accent;
+    out property <color> rose: Studio.current.custom ? Studio.readable(Studio.current.second,light) : preset-second;
+    public pure function base-second(base:int) -> color {
+        return base == 6 ? #a14370 : base == 1 ? #ffb28a : base == 3 ? #ebc478 : base == 2 ? #b4bbff : #b7a0ff;
+    }
+    out property <color> preset-second: base-second(theme);
+    out property <color> sage: light ? #11735d : theme == 2 ? #f4c878 : #7cdebc;
+    out property <color> edge: light ? #dce0eb : panel.brighter(0.74);
+    public pure function reading(v: int, thermal: bool) -> string { v < 0 ? "—" : "\u{200e}" + v + (thermal ? "°C" : "%") + "\u{200e}" }
+}
+
+export component Label inherits Text {
+    color: Ink.dim;
+    font-size: 13px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// The halo never owns input. Only allocate the clipped gradients on an
+// active surface and stop rendering them as soon as the exit fade settles.
+export component Spotlight inherits Rectangle {
+    in property <bool> active;
+    in property <length> px;
+    in property <length> py;
+    in property <color> tone: Ink.gold;
+    in property <bool> small;
+    in property <length> corner: 18px;
+    private property <float> light: active && Motion.quality != 2 ? 1 : 0;
+    animate light {duration:Motion.smooth ? 185ms : Motion.fast; easing:cubic-bezier(0.16,0.84,0.25,1);}
+    // Keep the light source under the pointer even with a high-rate mouse.
+    // Interpolate intensity only. Restarting a position tween on every event
+    // can leave the light stationary for most of a long sweep.
+    if light > 0: Rectangle {
+        clip: true; border-radius: root.corner;
+        private property <length> cx: Motion.smooth ? clamp(root.px,0px,self.width) : self.width / 2;
+        private property <length> cy: Motion.smooth ? clamp(root.py,0px,self.height) : self.height / 2;
+        Rectangle {
+            x: parent.cx - self.width / 2; y: parent.cy - self.height / 2;
+            width: root.small ? min(120px,parent.width * 1.65) : min(324px,parent.width * 1.1);
+            height: self.width;
+            background: @radial-gradient(circle,root.tone.with-alpha(root.light * (root.small ? 0.105 : (Ink.light ? 0.055 : 0.092))),
+                root.tone.with-alpha(root.light * 0.035) 29%,root.tone.with-alpha(0) 70%);
+        }
+        // A broad shadow opposite the light gives depth without a blur pass
+        // or a separate surface the size of the application window.
+        if !root.small && Motion.smooth: Rectangle {
+            x: parent.width - parent.cx - self.width/2; y: parent.height - parent.cy - self.height/2;
+            width: min(354px,parent.width * 1.12); height: self.width;
+            background: @radial-gradient(circle,#08091c.with-alpha(root.light * (Ink.light ? 0.021 : 0.082)),#08091c00 69%);
+        }
+        if !root.small && Motion.smooth: Rectangle {
+            width: min(parent.width * 0.7,168px); x: parent.cx - self.width/2;
+            private property <float> depth: parent.cy / max(1px,parent.height);
+            for edge in 2: Rectangle {
+                height: 1px; y: edge == 0 ? 0px : parent.height - self.height;
+                background: @linear-gradient(90deg,root.tone.with-alpha(0),
+                    root.tone.with-alpha(root.light * 0.58 * (edge == 0 ? 1 - parent.depth : parent.depth)),root.tone.with-alpha(0));
+            }
+        }
+    }
+}
+
+export component Panel inherits Rectangle {
+    border-radius: 18px;
+    border-color: Ink.edge;
+    border-width: 1px;
+    background: @linear-gradient(145deg, Ink.panel.brighter(0.22), Ink.panel 85%);
+}
+
+export component Symbol inherits Image {
+    in property <color> tone: Ink.soft;
+    width: 18px; height: self.width;
+    colorize: tone;
+}
+
+export component Action inherits Rectangle {
+    in property <string> label;
+    in property <image> glyph;
+    in property <bool> with-icon;
+    in property <bool> custom-content;
+    in property <bool> gaming-label;
+    in property <bool> danger;
+    in property <bool> available: true;
+    opacity: available ? 1 : 0.45;
+    in property <bool> primary;
+    in property <bool> filled;
+    in property <string> description: label;
+    in property <length> icon-size: 17px;
+    out property <bool> hovered: tap.has-hover;
+    callback hit();
+    private property <int> taps;
+    private property <float> trail: taps;
+    private property <float> echo: clamp(taps - trail,0,1);
+    private property <length> origin;
+    animate trail {duration:Motion.smooth ? 350ms : 0ms; easing:ease-out;}
+    function trigger(at:length) {
+        if root.available {
+            if Motion.smooth && !root.danger {origin=at; taps+=1;}
+            root.hit();
+        }
+    }
+    border-radius: 9px;
+    transform-scale: tap.pressed && Motion.smooth ? 0.96 : 1;
+    animate transform-scale {duration: Motion.fast; easing: ease-out;}
+    background: tap.pressed ? Ink.gold.with-alpha(0.32) : tap.has-hover ? (danger ? #cf4540 : filled ? (Ink.light ? Ink.gold.darker(0.1) : Ink.gold.brighter(0.1)) : Ink.white.with-alpha(0.07))
+        : filled ? Ink.gold : primary ? Ink.tint : transparent;
+    animate background { duration: Motion.fast; }
+    border-width: key.has-focus ? 1px : 0;
+    border-color: Ink.gold;
+    accessible-role: button;
+    accessible-label: description;
+    accessible-action-default => { root.trigger(root.width/2); }
+    private property <color> fg: filled && !tap.pressed ? (Ink.light ? #fff : #2b1b0f) : tap.has-hover ? (danger ? #fff : Ink.white) : primary ? Ink.gold : Ink.soft;
+    animate fg {duration: Motion.fast; easing: ease-out;}
+    Spotlight {
+        active: tap.has-hover && root.available && !root.danger;
+        px: tap.mouse-x; py: tap.mouse-y; small: true; corner: root.border-radius;
+        tone: root.filled ? Ink.panel : Ink.gold;
+    }
+    if root.echo > 0: Rectangle {
+        clip: true; border-radius: root.border-radius;
+        Rectangle {
+            width: parent.width * (1.7 - root.echo * 1.5); height: self.width;
+            x: root.origin - self.width/2;
+            background: @radial-gradient(circle,root.fg.with-alpha(root.echo * 0.18),root.fg.with-alpha(0) 69%);
+        }
+    }
+    HorizontalLayout {
+        alignment: center; spacing: 7px;
+        if !root.custom-content && (root.label == "" || root.with-icon): Rectangle {
+            width: root.icon-size;
+            Symbol { width: root.icon-size; source: root.glyph; tone: root.fg;
+                transform-scale: Motion.smooth && root.hovered ? 1.09 : 1;
+                animate transform-scale {duration:Motion.fast; easing:ease-out;} }
+        }
+        if root.gaming-label: Label {
+            text: root.label; color: root.fg;
+            font-family:"Chakra Petch"; font-size: 14px; font-weight: 600;
+        }
+        if root.label != "" && !root.gaming-label: Label {
+            text: root.label; color: root.fg;
+            font-size: 13px; font-weight: 600;
+        }
+    }
+    key := FocusScope {
+        enabled: root.available;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.trigger(root.width/2);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    if key.has-focus: Rectangle {
+        width: parent.width + 4px; height: parent.height + 4px;
+        border-width: 1px; border-color: Ink.gold; border-radius: root.border-radius + 2px;
+    }
+    tap := TouchArea { enabled: root.available; mouse-cursor: pointer; clicked => { root.trigger(tap.mouse-x); } }
+}
+
+export component SectionTitle inherits Rectangle {
+    in property <bool> fa;
+    in property <image> glyph;
+    in property <string> title;
+    Symbol {
+        x: root.fa ? parent.width - self.width : 0;
+        source: root.glyph; width: 20px; tone: Ink.gold;
+    }
+    Label {
+        width: parent.width - 30px; x: root.fa ? 0 : 30px;
+        text: root.title; color: Ink.white; font-size: 17px; font-weight: 600;
+        horizontal-alignment: root.fa ? right : left;
+    }
+}
+
+
+export component PlotStroke inherits Image {
+    in property <length> settled;
+    in property <length> plot-height;
+    in property <int> span: 1000;
+    in property <int> maximum;
+    in property <string> commands;
+    in property <color> tone;
+    private property <physical-length> w: settled;
+    private property <physical-length> h: plot-height;
+    private property <physical-length> pixel: 1px;
+    image-fit: fill;
+    source: Motion.stroke(commands,round(w / 1phx),round(h / 1phx),pixel / 1phx,span,maximum,tone);
+}

@@ -15,7 +15,13 @@ Expand-Archive "$root\dist\$stem.zip" "$work\zip"
 $argsMsi = "/a `"$root\dist\$stem.msi`" /qn TARGETDIR=`"$work\image`" /l*v `"$work\extract.log`""
 $proc = Start-Process msiexec.exe -ArgumentList $argsMsi -Wait -PassThru -WindowStyle Hidden
 if ($proc.ExitCode) { throw "Administrative extraction failed. Inspect $work\extract.log" }
-foreach ($name in 'RimePilot.exe','LICENSE.txt','Icons.txt','ThirdParty.txt','StartHere.txt','ChakraPetch-OFL.txt','Ario-OFL.txt','PredatorKey.ps1') {
+$expected = 'RimePilot.exe','LICENSE.txt','Icons.txt','ThirdParty.txt','StartHere.txt','ChakraPetch-OFL.txt','Ario-OFL.txt','PredatorKey.ps1'
+$portable = @(Get-ChildItem "$work\zip" -Recurse -File -Force)
+$installed = @(Get-ChildItem "$work\image" -Recurse -File -Force | Where-Object Name -ne "$stem.msi")
+if ((Compare-Object $expected $portable.Name) -or (Compare-Object $expected $installed.Name)) {
+    throw 'Unexpected release payload. Review the MSI and portable file lists.'
+}
+foreach ($name in $expected) {
     $files = @(Get-ChildItem "$work\image" -Recurse -Filter $name)
     if ($files.Count -ne 1 -or (Get-FileHash $files[0].FullName).Hash -ne (Get-FileHash "$work\zip\$name").Hash) { throw "Mismatch in $name" }
 }

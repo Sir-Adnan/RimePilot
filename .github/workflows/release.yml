@@ -9,21 +9,19 @@ jobs:
   package:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - name: Test core
-        run: cargo test --locked --lib
       - name: Build and verify native desktop
         shell: pwsh
-        run: ./prototypes/slint/build.ps1 -Test -Lint
+        run: ./scripts/build.ps1 -Test -Lint
       - name: Build per-user MSI and portable ZIP
         shell: pwsh
         run: |
           ./packaging/build.ps1
           ./packaging/test.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: RimePilot-Windows-x64
           path: dist/*

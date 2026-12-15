@@ -1,35 +1,23 @@
-# Build, lint and test on every push and pull request. The unit tests run against a simulated
-# firmware, so no Acer hardware or administrator rights are needed.
 name: CI
-
-on:
-  push:
-  pull_request:
-
+on: [push, pull_request]
 permissions:
   contents: read
 
 jobs:
-  build:
+  native:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - name: Format
-        run: cargo fmt --check
-      - name: Test
-        run: cargo test --locked
-      - name: Clippy
-        # The groups are also set in Cargo.toml; naming them here keeps CI strict on its own.
-        run: cargo clippy --all-targets -- -W clippy::perf -W clippy::pedantic -W clippy::style -W clippy::complexity -D warnings
-      - name: Build release
-        run: cargo build --release --locked
-      - name: Check standard user manifest and task policies
-        shell: pwsh
-        run: ./tests/permissions.ps1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: RimePilot-classic
-          path: target/release/RimePilot.exe
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Test Windows workspace
+        run: cargo test --workspace --locked
+      - name: Test counters
+        run: ./scripts/test-bench.ps1
+      - name: Check dependencies and documentation
+        run: ./scripts/test-workspace.ps1
+      - name: Lint native targets
+        run: cargo clippy --workspace --locked --profile test --all-targets -- -D warnings

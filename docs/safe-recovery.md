@@ -28,7 +28,7 @@ A helper that has been killed or is stuck in a driver cannot guarantee immediate
 
 ## Implementation and tests
 
-The [broker loop](../src/broker/session.rs) owns the [recovery state](../src/broker/recovery.rs). Before changing a profile or writing fan modes it records the pending work in a machine-wide DWORD at `HKLM\SOFTWARE\RimePilot\Recovery`, value `PT515-51.v1`. Its four bits cover fans, Eco, Turbo and button events. It contains no executable instructions, paths or user identifiers. A successful manual change removes the temporary fan obligation. Steady curve ticks do not update this record. Each cleanup pass attempts independent steps and removes successful obligations. There are at most two passes per session.
+The [broker loop](../crates/hardware/src/broker/session.rs) owns the [recovery state](../crates/hardware/src/broker/recovery.rs). Before changing a profile or writing fan modes it records the pending work in a machine-wide DWORD at `HKLM\SOFTWARE\RimePilot\Recovery`, value `PT515-51.v1`. Its four bits cover fans, Eco, Turbo and button events. It contains no executable instructions, paths or user identifiers. A successful manual change removes the temporary fan obligation. Steady curve ticks do not update this record. Each cleanup pass attempts independent steps and removes successful obligations. There are at most two passes per session.
 
 The helper saves the previous Windows power plan with restricted file access before applying Eco. A separate volatile marker tracks RimePilot's NVIDIA clock limit for the Windows session. Older power plan records can trigger a cleanup-only connection. The helper does not assume ownership of an unmarked GPU clock cap. Each NVIDIA utility invocation has a three-second process wait limit.
 
@@ -39,10 +39,10 @@ Run the following checks on Windows from the repository root.
 ```powershell
 cargo test --locked --lib broker::session -- --test-threads=1
 cargo test --locked --lib system::tests::recovery_marker_round_trip_in_an_isolated_user_key
-.\prototypes\slint\build.ps1 -Test -Desktop -Lint
+.\scripts\build.ps1 -Test -Desktop -Lint
 ```
 
-[Fault injection](../src/broker/recovery_tests.rs) uses the simulated PT515-51, in-memory recovery state and a substitute settings writer. The registry round-trip uses an isolated current-user test key. The Slint desktop test uses a mock callback to check the release button in English and Persian. None of these checks approves elevation or tests real fan writes.
+[Fault injection](../crates/hardware/src/broker/recovery_tests.rs) uses the simulated PT515-51, in-memory recovery state and a substitute settings writer. The registry round-trip uses an isolated current-user test key. The Slint desktop test uses a mock callback to check the release button in English and Persian. None of these checks approves elevation or tests real fan writes.
 
 ## Physical validation still required
 

@@ -1,7 +1,7 @@
 #Requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildFolder = 'slint',
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BuildFolder = 'native',
     [string]$CertificateThumbprint,
     [uri]$TimestampUrl
 )
@@ -13,7 +13,7 @@ $source = "$root\target\$BuildFolder\release"
 $buildDir = if ($env:CARGO_BUILD_BUILD_DIR) { "$env:CARGO_BUILD_BUILD_DIR\release" } else { $source }
 $version = (Select-String -Path "$root\Cargo.toml" -Pattern '^version = "(\d+\.\d+\.\d+)"$').Matches.Groups[1].Value
 $stem = "RimePilot-$version-x64"
-if (!$version -or (Get-Item "$source\rimepilot-slint.exe").VersionInfo.ProductVersion -ne $version) { throw 'Rebuild the matching native release first.' }
+if (!$version -or (Get-Item "$source\RimePilot.exe").VersionInfo.ProductVersion -ne $version) { throw 'Rebuild the matching native release first.' }
 if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag/version mismatch' }
 
 function Set-ReleaseSignature([string]$File) {
@@ -34,17 +34,17 @@ if (!(Test-Path "$wix\candle.exe")) {
 New-Item -ItemType Directory -Force -Path "$work\payload",$dist | Out-Null
 Push-Location $work
 try {
-    Copy-Item "$source\rimepilot-slint.exe" payload\RimePilot.exe
+    Copy-Item "$source\RimePilot.exe" payload\RimePilot.exe
     Set-ReleaseSignature "$work\payload\RimePilot.exe"
-    Copy-Item "$source\*-OFL.txt","$PSScriptRoot\StartHere.txt","$PSScriptRoot\PredatorKey.ps1" payload
+    Copy-Item -LiteralPath "$source\ChakraPetch-OFL.txt","$source\Ario-OFL.txt","$PSScriptRoot\StartHere.txt","$PSScriptRoot\PredatorKey.ps1" -Destination payload
     Copy-Item "$root\LICENSE" payload\LICENSE.txt
-    Copy-Item "$root\prototypes\slint\ui\icons\LICENSE.txt" payload\Icons.txt
+    Copy-Item "$root\assets\icons\LICENSE.txt" payload\Icons.txt
     $ico = Get-ChildItem "$buildDir\build" -Recurse -Filter RimePilot.ico | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     Copy-Item -LiteralPath $ico.FullName -Destination RimePilot.ico
     & "$PSScriptRoot\artwork.ps1"
     $license = (Get-Content payload\LICENSE.txt) -join "\par "
     Set-Content -Encoding ascii license.rtf "{\rtf1\ansi\fs19 $license}"
-    $packages = cargo metadata --manifest-path "$root\prototypes\slint\Cargo.toml" --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json -AsHashtable
+    $packages = cargo metadata --manifest-path "$root\Cargo.toml" --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json -AsHashtable
     if ($LASTEXITCODE) {throw 'Cannot gather license notices'}
     $skia = Get-ChildItem "$buildDir\build" -Recurse -Filter LICENSE_SKIA | Select-Object -First 1
     if (!$skia) {throw 'Missing Skia license'}

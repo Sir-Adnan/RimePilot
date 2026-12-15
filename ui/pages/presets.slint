@@ -1,0 +1,50 @@
+import { Studio } from "../themes/style.slint";
+import { Ink, Motion, Label, Action } from "../components/components.slint";
+
+export component Presets inherits Rectangle {
+    in property <bool> fa;
+    callback select(int);
+    height: 190px;
+    for tone[i] in [#ffbf78, #c8affe, #80e0bf, #ff9985, #94c7ff, #d6d6d6, #7861dc]: Action {
+        private property <color> base: [#101014, #100f16, #0c1311, #160f11, #0c1016, #000000, #f2f3f8][i];
+        private property <string> name: [root.fa ? "کهربا" : "Amber", root.fa ? "بنفشه" : "Iris", root.fa ? "یشم" : "Jade",
+            root.fa ? "مرجانی" : "Coral", root.fa ? "آسمان" : "Sky", root.fa ? "مشکی" : "OLED", root.fa ? "صدفی" : "Pearl"][i];
+        private property <float> emphasis: self.primary ? 1 : self.hovered ? 0.62 : 0;
+        animate emphasis { duration: Motion.glide; easing: ease-out; }
+        x: mod(root.fa ? 7 - i : i, 4) * (self.width + 8px); y: i >= 4 ? 66px : 0px;
+        width: (parent.width - 24px) / 4; height: 58px; border-radius: 12px;
+        background: @linear-gradient(125deg,base,base.mix(tone,0.87-emphasis*0.10));
+        border-width: self.primary ? 2px : 1px;
+        border-color: self.primary ? Ink.gold : self.hovered ? tone : Ink.edge;
+        primary: !Studio.current.custom && Ink.theme == i;
+        description: name; custom-content: true;
+        // A two-tone sample uses the preset's colors, independent of the active palette.
+        Rectangle {
+            y: 12px; height: 6px; width: min(parent.width - 26px,36px + parent.emphasis * 18px);
+            border-radius: 3px; background: @linear-gradient(90deg, tone 52%, Ink.base-second(i));
+        }
+        Label {
+            y: 21px; height: 30px; width: parent.width - 8px; text: parent.name;
+            color: i == 6 ? #201b3d : #fff; font-weight: 600; horizontal-alignment: center;
+        }
+        hit => {root.select(i);}
+    }
+    Action {
+        x: root.fa ? 0px : parent.width - self.width; y: 66px;
+        width: (parent.width - 24px) / 4; height: 58px; border-radius: 12px;
+        primary: Studio.current.custom; border-width: 1px; border-color: Ink.edge;
+        glyph: @image-url("../../assets/icons/Paint.svg"); with-icon: self.width > 109px;
+        label: root.fa ? "سفارشی" : "Custom";
+        hit => {Studio.open(2);}
+    }
+    Action {
+        width: (parent.width - 8px) / 2; height: 38px; y: 134px; x: root.fa ? parent.width - self.width : 0px;
+        with-icon: true; glyph: @image-url("../../assets/icons/Paint.svg"); primary: true; filled: true;
+        label: root.fa ? "استودیو تم" : "Theme Studio"; hit => {Studio.open(2);}
+    }
+    Action {
+        width: (parent.width - 8px) / 2; height: 38px; y: 134px; x: root.fa ? 0px : parent.width - self.width;
+        with-icon: true; glyph: @image-url("../../assets/icons/Layout.svg"); primary: true;
+        label: root.fa ? "چیدمان داشبورد" : "Dashboard layout"; hit => {Studio.open(1);}
+    }
+}
