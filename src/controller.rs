@@ -335,6 +335,10 @@ pub struct Controller<B: Backend> {
     pub limiter: Box<dyn EcoLimiter>,
     /// Balanced/Eco fan curve fell back to the firmware's Auto (temperatures unreadable).
     pub curve_fell_back_to_auto: bool,
+    /// Require two consecutive complete samples before re-entering Custom.
+    curve_sample_ready: bool,
+    /// Optional faster response to rising heat, scoped to this controller.
+    pub(crate) smart_cooling: bool,
     /// Curve state per fan group (smoothed temperature, current speed).
     pub tracks: [FanTrack; 2],
 }
@@ -350,6 +354,8 @@ impl<B: Backend> Controller<B> {
             read_power: None,
             limiter: Box::new(NoEcoLimiter),
             curve_fell_back_to_auto: false,
+            curve_sample_ready: false,
+            smart_cooling: false,
             tracks: Default::default(),
         }
     }
@@ -578,6 +584,18 @@ impl<B: Backend> Controller<B> {
         self.update_leaving_modes(part::FANS, |s| s.fan_mode[g.index()] = m)
     }
 
+    /// Leave the performance profile and return both fan groups to firmware control together.
+    /// Preserves custom percentages and the manual GPU preference.
+    ///
+    /// # Errors
+    /// Returns an error for a missing group, OS limit failure or failed firmware update.
+    pub fn set_auto_fans(&mut self) -> Result<()> {
+        if !FanGroup::ALL.into_iter().all(|g| self.caps.has_group(g)) {
+            return Err(Error::NotPresent("fan"));
+        }
+        self.update_leaving_modes(part::FANS, |s| s.fan_mode.fill(FanMode::Auto))
+    }
+
     /// The user's Custom duty (%) for group `g`; written only while the group runs on Custom,
     /// otherwise just stored for later.
     ///
@@ -677,7 +695,7 @@ impl<B: Backend> Controller<B> {
         }
         let mhz = self.settings.eco_gpu_mhz;
         let note = self.limiter.set_eco(on, mhz)?;
-        let saved = (self.tracks, self.curve_fell_back_to_auto);
+        let saved = (self.tracks, self.curve_fell_back_to_auto, self.curve_sample_ready);
         if on {
             let c = self.settings.eco_curve.clone();
             self.prime(&c);
@@ -690,7 +708,7 @@ impl<B: Backend> Controller<B> {
             }
         });
         if let Err(e) = r {
-            (self.tracks, self.curve_fell_back_to_auto) = saved;
+            (self.tracks, self.curve_fell_back_to_auto, self.curve_sample_ready) = saved;
             let _ = self.limiter.set_eco(!on, mhz);
             return Err(e);
         }
@@ -710,7 +728,7 @@ impl<B: Backend> Controller<B> {
             return Err(Error::NotPresent("fan control"));
         }
         let released = if on { self.release_eco()? } else { false };
-        let saved = (self.tracks, self.curve_fell_back_to_auto);
+        let saved = (self.tracks, self.curve_fell_back_to_auto, self.curve_sample_ready);
         if on {
             let c = self.settings.balanced_curve.clone();
             self.prime(&c);
@@ -723,7 +741,7 @@ impl<B: Backend> Controller<B> {
             }
         });
         if r.is_err() {
-            (self.tracks, self.curve_fell_back_to_auto) = saved;
+            (self.tracks, self.curve_fell_back_to_auto, self.curve_sample_ready) = saved;
             self.restore_eco(released);
         }
         r
@@ -751,10 +769,20 @@ impl<B: Backend> Controller<B> {
             .map(f32::from)
     }
 
+    pub(crate) fn reset_curve_samples(&mut self) {
+        self.curve_sample_ready = false;
+        self.tracks = Default::default();
+    }
+
     /// Start a curve from the current temperatures (no smoothing history yet). Falls back to
     /// Auto (`curve_fell_back_to_auto`) when a temperature is unreadable.
     fn prime(&mut self, curve: &FanCurve) {
-        self.tracks = Default::default();
+        self.reset_curve_samples();
+        // Switching curves (including an AC transition during a game) must
+        // never turn one good sample into authorization to leave fallback.
+        if self.curve_fell_back_to_auto {
+            return;
+        }
         let mut missing = false;
         for g in FanGroup::ALL {
             if !self.caps.has_group(g) {
@@ -808,6 +836,7 @@ impl<B: Backend> Controller<B> {
         let groups: Vec<FanGroup> = FanGroup::ALL.into_iter().filter(|g| self.caps.has_group(*g)).collect();
         let temps: Vec<Option<f32>> = groups.iter().map(|g| self.group_temp(*g)).collect();
         if temps.iter().any(Option::is_none) {
+            self.curve_sample_ready = false;
             if self.curve_fell_back_to_auto {
                 return Ok(None);
             }
@@ -817,10 +846,18 @@ impl<B: Backend> Controller<B> {
             return Ok(Some(self.curve_status()));
         }
         let was_auto = self.curve_fell_back_to_auto;
+        if was_auto {
+            if !self.curve_sample_ready {
+                self.curve_sample_ready = true;
+                return Ok(None);
+            }
+            // Never reuse a pre-outage temperature or speed as the first target.
+            self.tracks = Default::default();
+        }
         self.curve_fell_back_to_auto = false;
         let before = self.tracks.map(|t| t.pct());
         for (g, temp) in groups.iter().zip(&temps) {
-            self.tracks[g.index()].step(&curve, temp.unwrap_or_default());
+            self.tracks[g.index()].follow(&curve, temp.unwrap_or_default(), self.smart_cooling);
         }
         let after = self.tracks.map(|t| t.pct());
         if was_auto {
@@ -861,18 +898,40 @@ impl<B: Backend> Controller<B> {
         self.limiter.set_eco(self.settings.eco && !self.settings.turbo, self.settings.eco_gpu_mhz)
     }
 
-    /// Leave nothing unguarded on exit: no curve runs without the app, so fans go back to the
-    /// firmware's Auto and Eco's OS limits are removed. Settings keep the mode, so it
-    /// returns at the next start.
-    pub fn release_modes_on_exit(&mut self) {
-        if self.active_curve().is_none() {
-            return;
+    /// Check every present slot, including the second GPU-side fan.
+    pub(crate) fn fans_on_auto(&self) -> bool {
+        self.caps.fan_slots != 0
+            && FanGroup::ALL.into_iter().flat_map(|g| self.caps.group_slots(g)).all(|slot| {
+                query(&self.hw, Method::GetGamingFanBehavior, 1 << slot, |out| decode_fan_mode(slot, out))
+                    == Ok(Some(FanMode::Auto))
+            })
+    }
+
+    /// Recovery deliberately ignores manual preferences and stale curve targets.
+    pub(crate) fn recover_fans(&self) -> bool {
+        if self.fans_on_auto() {
+            return true;
         }
-        if self.settings.eco {
-            let _ = self.limiter.set_eco(false, self.settings.eco_gpu_mhz);
-        }
-        self.curve_fell_back_to_auto = true;
-        let _ = self.apply(part::FANS | part::GPU);
+        let items = FanGroup::ALL.map(|g| (g, FanMode::Auto));
+        self.caps.fan_slots != 0
+            && exec(&self.hw, Method::SetGamingFanBehavior, fan_behavior_input(&items, self.caps.fan_slots)).is_ok()
+            && self.fans_on_auto()
+    }
+
+    /// Do not let a failed LED or flag operation prevent the GPU reset.
+    pub(crate) fn recover_turbo(&self) -> bool {
+        let reset = |idx: MiscSetting, mask| {
+            self.set_misc(idx, 0, mask).is_ok()
+                && query(&self.hw, Method::GetGamingMiscSetting, idx as u64, decode_misc)
+                    .is_ok_and(|value| value & mask == 0)
+        };
+        let flag = self.caps.turbo_flag && reset(MiscSetting::Turbo, 0xff);
+        let gpu = self.caps.gpu_oc && reset(MiscSetting::GpuOc, 0x0f);
+        let led = !self.caps.turbo_led
+            || query(&self.hw, Method::GetGamingLed, TURBO_LED_ID, decode_turbo_led) == Ok(false)
+            || (exec(&self.hw, Method::SetGamingLed, TURBO_LED_OFF).is_ok()
+                && query(&self.hw, Method::GetGamingLed, TURBO_LED_ID, decode_turbo_led) == Ok(false));
+        flag && gpu && led
     }
 
     /// The firmware's GPU mode value, for `--status`. Not the mode for the next start: on the
@@ -909,13 +968,19 @@ impl<B: Backend> Controller<B> {
     /// `Error::Os` when Eco's limits can't be removed, or a firmware or WMI failure (`Error::Hw`,
     /// `Error::Wmi`); the settings are left as they were, so the next poll tries again.
     pub fn poll_turbo_button(&mut self) -> Result<TurboButton> {
+        let Some(on) = self.turbo_change()? else { return Ok(TurboButton::Unchanged) };
+        self.complete_turbo_button(on)
+    }
+
+    pub(crate) fn turbo_change(&self) -> Result<Option<bool>> {
         if !self.caps.turbo_flag {
-            return Ok(TurboButton::Unchanged);
+            return Ok(None);
         }
         let on = byte(exec(&self.hw, Method::GetGamingMiscSetting, MiscSetting::Turbo as u64)?, 0) == 1;
-        if on == self.settings.turbo {
-            return Ok(TurboButton::Unchanged);
-        }
+        Ok((on != self.settings.turbo).then_some(on))
+    }
+
+    pub(crate) fn complete_turbo_button(&mut self, on: bool) -> Result<TurboButton> {
         // Only the gate: a GPU write here would touch the flag the firmware just set, and both
         // paths below write the GPU level.
         if let (true, Some(read)) = (on, self.read_power) {
@@ -1068,6 +1133,27 @@ impl<B: Backend> Controller<B> {
         }
         self.update(part::KB_LIGHTING, |s| {
             s.kb = kb;
+            s.restore_kb_lighting = true;
+        })
+    }
+
+    /// Apply a complete static palette through the existing lighting rollback path.
+    /// A palette may be shared across keyboards with different zone masks.
+    ///
+    /// # Errors
+    /// Requires static lighting and at least one supported zone. Firmware errors
+    /// restore the previous settings and trigger a best-effort lighting replay.
+    pub(crate) fn set_palette(&mut self, colors: [Rgb; KB_ZONES]) -> Result<()> {
+        if !self.caps.kb_effects || self.caps.zones == 0 || self.settings.kb.effect != KbEffect::Static {
+            return Err(Error::NotPresent("static lighting"));
+        }
+        let mask = self.caps.zones;
+        self.update(part::KB_LIGHTING, |s| {
+            for (i, color) in colors.into_iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    s.zones[i] = color;
+                }
+            }
             s.restore_kb_lighting = true;
         })
     }
@@ -1263,6 +1349,8 @@ pub mod mock {
         pub fail: RefCell<Option<(Method, u64)>>,
         /// Every call fails with a WMI error and is not recorded.
         pub wmi_down: RefCell<bool>,
+        /// Simulate a successful write with unchanged readback.
+        pub ignore_fans: RefCell<bool>,
     }
 
     impl Mock {
@@ -1340,6 +1428,14 @@ pub mod mock {
             }
             // Remember writes so later reads see them, like the firmware: misc settings,
             // CoolBoost, the profile word, USB charging, backlight timeout, Turbo LED.
+            if m == Method::SetGamingFanBehavior && !*self.ignore_fans.borrow() {
+                for slot in 0..FAN_SLOTS {
+                    if input & (1 << slot) != 0 {
+                        let value = (input >> 8) & (3 << (8 + 2 * slot));
+                        self.replies.borrow_mut().insert((Method::GetGamingFanBehavior, 1 << slot), value);
+                    }
+                }
+            }
             if m == Method::SetGamingMiscSetting {
                 self.replies.borrow_mut().insert((Method::GetGamingMiscSetting, input & 0xFF), input & 0xFF00);
             }
@@ -1995,35 +2091,15 @@ mod tests {
         assert_eq!(c.curve_tick(), Ok(Some("Fans on Auto (temperature unreadable)".into())));
         assert_eq!(c.hw.sets(), vec![(SetGamingFanBehavior, ALL_AUTO)]);
         assert_eq!(c.curve_tick(), Ok(None));
-        // Readable again: back on the curve with a mode write.
+        // Both groups must be readable twice before Custom returns.
         temp(&c, 70);
+        assert_eq!(c.curve_tick(), Ok(None));
         assert!(c.curve_tick().unwrap().is_some());
         assert_eq!(c.hw.sets()[0], (SetGamingFanBehavior, ALL_CUSTOM));
         // Bad values (0 °C, 255 °C) count as unreadable.
         c.hw.replies.borrow_mut().insert((GetGamingSysInfo, 0x101), 0xFF00);
         c.curve_tick().unwrap();
         assert!(c.curve_fell_back_to_auto);
-    }
-
-    #[test]
-    fn exit_from_a_curve_mode_leaves_fans_on_auto_but_remembers_it() {
-        let (mut c, calls) = eco_ctl();
-        c.set_eco(true).unwrap();
-        c.hw.take();
-        c.release_modes_on_exit();
-        assert!(c.settings.eco, "Eco comes back at the next start");
-        assert_eq!(calls.borrow().last(), Some(&(false, 1000)));
-        assert_eq!(c.hw.sets(), vec![(SetGamingFanBehavior, ALL_AUTO)]);
-        let (mut c, calls) = eco_ctl();
-        c.set_balanced(true).unwrap();
-        c.hw.take();
-        c.release_modes_on_exit();
-        assert!(c.settings.balanced && calls.borrow().is_empty());
-        assert_eq!(c.hw.sets(), vec![(SetGamingFanBehavior, ALL_AUTO)]);
-        // No curve mode: exit touches nothing.
-        let (mut c, calls) = eco_ctl();
-        c.release_modes_on_exit();
-        assert!(calls.borrow().is_empty() && c.hw.take().is_empty());
     }
 
     #[test]
@@ -3044,6 +3120,7 @@ mod tests {
         assert_eq!(c.hw.sets(), vec![(SetGamingFanBehavior, ALL_AUTO)]);
         temp(&c, 80);
         gpu_temp(&c, 80);
+        assert_eq!(c.curve_tick(), Ok(None));
         assert!(c.curve_tick().unwrap().is_some());
         let sets = c.hw.sets();
         assert_eq!(sets[0], (SetGamingFanBehavior, ALL_CUSTOM));
@@ -3060,6 +3137,7 @@ mod tests {
         assert_eq!(c.hw.sets(), vec![(SetGamingFanBehavior, ALL_AUTO)]);
         assert_eq!(c.curve_status(), "Fans on Auto (temperature unreadable)");
         temp(&c, 70);
+        assert_eq!(c.curve_tick(), Ok(None));
         assert!(c.curve_tick().unwrap().is_some());
         assert_eq!(c.hw.sets()[0], (SetGamingFanBehavior, ALL_CUSTOM));
     }
@@ -3144,22 +3222,6 @@ mod tests {
         assert!(!sets.iter().any(|(m, _)| matches!(m, SetGamingLed | SetGamingMiscSetting)), "{sets:?}");
     }
 
-    #[test]
-    fn exit_under_turbo_touches_nothing_and_refused_limits_still_free_the_fans() {
-        let mut c = ctl();
-        c.set_turbo(true).unwrap();
-        c.hw.take();
-        c.release_modes_on_exit();
-        assert!(c.settings.turbo);
-        assert_eq!(c.hw.take(), []);
-        let (mut c, _) = eco_ctl();
-        c.set_eco(true).unwrap();
-        c.limiter = Box::new(RecLimiter { calls: Calls::default(), fail: true, note: None });
-        c.hw.take();
-        c.release_modes_on_exit();
-        assert_eq!(c.hw.sets(), vec![(SetGamingFanBehavior, ALL_AUTO)]);
-    }
-
     // Suspected bugs: state is committed before a write that can fail, and the next call compares
     // against that state, so the failed write is never retried.
 
@@ -3185,6 +3247,7 @@ mod tests {
         temp(&c, 0);
         c.curve_tick().unwrap();
         temp(&c, 80);
+        assert_eq!(c.curve_tick(), Ok(None));
         *c.hw.fail.borrow_mut() = Some((SetGamingFanBehavior, 0x2));
         assert!(c.curve_tick().is_err());
         *c.hw.fail.borrow_mut() = None;

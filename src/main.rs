@@ -23,7 +23,7 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 fn status_mode(out: Option<&str>) -> i32 {
     let device = Device::detect();
     let header = format!("{}\n", device.info(true));
-    let text = if device.provider == Provider::Windows {
+    let text = if matches!(device.provider, Provider::Windows | Provider::AsusInventory) {
         header
     } else {
         match wmi::Wmi::connect() {

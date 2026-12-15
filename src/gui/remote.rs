@@ -54,9 +54,18 @@ impl Snapshot {
 
 impl App {
     pub(super) unsafe fn enable(&mut self) {
-        if self.client.is_some() || !IsWindowVisible(self.hwnd).as_bool() || IsIconic(self.hwnd).as_bool() {
+        if self.access == super::Access::Inspection
+            || self.device.provider != super::Provider::Triton515
+            || self.client.is_some()
+            || !IsWindowVisible(self.hwnd).as_bool()
+            || IsIconic(self.hwnd).as_bool()
+        {
             return;
         }
+        if !self.confirm_exclusive_control() {
+            return;
+        }
+        self.monitor.reset();
         let raw = self.hwnd.0 as isize;
         self.client = Some(Client::open(move || {
             let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_APP_BROKER, WPARAM(0), LPARAM(0));
@@ -77,10 +86,10 @@ impl App {
         self.set_status("Hardware session busy. Try again.");
         false
     }
-    pub(super) unsafe fn present(&self, error: Option<&str>) {
+    pub(super) unsafe fn present(&mut self, error: Option<&str>) {
         let live = self.ctl.live();
         let mut device = self.device.info(!live);
-        device["canEnable"] = json!(!live);
+        device["canEnable"] = json!(!live && self.access == super::Access::Eligible);
         device["pending"] = json!(!live && self.client.is_some());
         device["error"] = json!(error);
         let visible = IsWindowVisible(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool();
@@ -88,11 +97,8 @@ impl App {
         if live {
             packet["state"] = self.ctl.state.clone();
             packet["caps"] = self.ctl.features.clone();
-            if visible {
-                self.refresh_sensors();
-            }
         } else {
-            let (ac, battery) = crate::system::power_status();
+            let (ac, battery) = crate::system::reported_power();
             packet["state"] = json!({});
             packet["caps"] = json!({});
             packet["samples"] = json!([]);
@@ -101,23 +107,31 @@ impl App {
             packet["battery"] = json!(battery);
         }
         self.send_ui(&packet);
+        if visible {
+            self.refresh_sensors();
+        }
     }
     unsafe fn disconnected(&mut self, reason: &str) {
         let active = self.ctl.live();
+        let fa = self.prefs["lang"] == "fa";
+        let reason = crate::broker::session_notice(reason, fa)
+            .or_else(|| if active { crate::broker::session_notice("lost-control", fa) } else { None })
+            .unwrap_or(reason);
         self.client = None;
         self.restart_after_mux = None;
         self.ctl = Snapshot::default();
+        self.tray(super::NIM_MODIFY, None);
         if self.view.is_some() {
             self.mini(false);
             self.present(Some(reason));
         } else if active {
-            super::error_box("Hardware connection lost. Reopen RimePilot to reconnect.");
+            super::error_box(reason);
             let _ = DestroyWindow(self.hwnd);
         } else {
             self.set_status(reason);
         }
         if active {
-            self.notify_if_hidden("Hardware connection lost");
+            self.notify_if_hidden(reason);
         }
     }
     pub(super) unsafe fn reply(&mut self) {
@@ -151,10 +165,17 @@ impl App {
             self.restart_after_mux = None;
         }
         if let Some(ini) = data["ini"].as_str() {
+            let previous_mode = self.ctl.state["mode"].clone();
             self.ctl.settings = settings::parse(ini);
             self.ctl.state = data["state"].take();
+            if first || self.ctl.state["mode"] != previous_mode {
+                self.tray(super::NIM_MODIFY, None);
+            }
             self.ctl.state["mux"] = json!(self.gpu_mode_next.map(|m| m as u8));
             self.ctl.state["running"] = json!(self.gpu_mode_running as u8);
+            if first && IsWindowVisible(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool() {
+                super::SetTimer(Some(self.hwnd), super::TIMER_SENSORS, super::SENSOR_PERIOD_MS, None);
+            }
             if first && self.view.is_some() {
                 self.present(None);
             } else {

@@ -1,0 +1,72 @@
+import { Studio, Look } from "style.slint";
+import { Ink, Label, Action } from "components.slint";
+
+export component Gallery inherits Rectangle {
+    in property <bool> fa;
+    in property <bool> valid;
+    callback restore(Look);
+    private property <int> confirm: -1;
+    Label {
+        height: 32px; width: parent.width; y: 1px; horizontal-alignment: root.fa ? right : left;
+        text: root.fa ? "سه تم روی این دستگاه نگه دارید. برای ثبت، «ذخیره تغییرات» را بزنید." :
+            "Keep three looks on this device. Choose Save changes to keep your edits.";
+    }
+    for slot[i] in [Studio.collection.one,Studio.collection.two,Studio.collection.three]: Rectangle {
+        height: 58px; y: 41px + 65px*i; border-radius: 12px;
+        background: Ink.canvas; border-width: 1px; border-color: slot.valid && slot==Studio.draft ? Ink.gold : Ink.edge;
+        Label {x: root.fa ? parent.width - 44px : 8px; width: 36px; text: "0" + (i+1); color: Ink.gold; font-weight: 600;}
+        if slot.valid: Rectangle {
+            x: root.fa ? parent.width - 95px : 52px; width: 43px; height: 29px;
+            border-radius: 9px;
+            private property <color> a: slot.custom ? slot.accent : Ink.base-accent(slot.base);
+            private property <color> b: slot.custom ? slot.second : Ink.base-second(slot.base);
+            background: @linear-gradient(120deg,a,b);
+        }
+        Label {
+            x: root.fa ? parent.width - self.width - 108px : 108px; width: 178px;
+            horizontal-alignment: root.fa ? right : left; color: Ink.white; font-weight: 600;
+            text: !slot.valid ? (root.fa ? "خالی" : "Empty") :
+                (root.fa ? ["کهربا","بنفشه","یشم","مرجانی","آسمان","مشکی","صدفی"] : ["Amber","Iris","Jade","Coral","Sky","OLED","Pearl"])[slot.base]
+                + "  ·  " + ["Segoe UI","Tahoma","Calibri","Gaming"][slot.face];
+        }
+        Action {
+            height: 36px; width: 110px; x: root.fa ? 176px : parent.width - 286px;
+            label: root.fa ? "پیش‌نمایش" : "Preview"; available: slot.valid;
+            hit => {root.restore(slot); root.confirm=-1;}
+        }
+        Action {
+            height: 36px; width: 150px; x: root.fa ? 14px : parent.width - 164px;
+            label: !slot.valid ? (root.fa ? "ثبت تم فعلی" : "Store current") :
+                root.confirm==i ? (root.fa ? "تأیید جایگزینی" : "Confirm replace") : (root.fa ? "جایگزینی" : "Replace");
+            available: root.valid && (!slot.valid || slot!=Studio.draft); primary: true;
+            hit => {
+                if slot.valid && root.confirm!=i {root.confirm=i;}
+                else {
+                    if i==0 {Studio.collection.one=Studio.draft;}
+                    if i==1 {Studio.collection.two=Studio.draft;}
+                    if i==2 {Studio.collection.three=Studio.draft;}
+                    root.confirm=-1;
+                }
+            }
+        }
+    }
+    Rectangle {
+        height: 76px; y: 249px;
+        Label {
+            y: 3px; height: 28px; width: 378px; x: root.fa ? parent.width - self.width : 0px;
+            horizontal-alignment: root.fa ? right : left; color: Ink.white; font-weight: 600;
+            text: "Mica   ·   Windows 11";
+        }
+        Label {
+            y: 32px; height: 40px; width: 378px; x: root.fa ? parent.width - self.width : 0px;
+            horizontal-alignment: root.fa ? right : left; vertical-alignment: top; wrap: word-wrap;
+            text: Studio.material-failed ? (root.fa ? "پشتیبانی نشد. پس‌زمینهٔ ساده فعال است." : "Unavailable. Using a solid background.") :
+                (root.fa ? "نمایش این جلوه به تنظیمات شفافیت ویندوز بستگی دارد." : "Follows Windows transparency settings.");
+        }
+        for name[i] in root.fa ? ["ساده","مایکا"] : ["Solid","Mica"]: Action {
+            height: 38px; width: 110px; x: root.fa ? (1 - i)*116px : parent.width - 226px + i*116px;
+            label: name; primary: Studio.collection.mica==(i==1);
+            hit => {Studio.collection.mica=i==1;}
+        }
+    }
+}

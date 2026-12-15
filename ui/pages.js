@@ -106,7 +106,10 @@ function settingsPage() {
     )
     .join("");
   return (
-    heading(t("Appearance", "ظاهر برنامه")) +
+    heading(
+      t("Settings", "تنظیمات"),
+      `<button id="window-settings" class="go">${icon("Monitor")}${t("Window & tray", "پنجره و کنار ساعت")}</button>`,
+    ) +
     block(
       `<div class="swatches">${swatches}</div>` +
         row(
@@ -126,6 +129,7 @@ function settingsPage() {
           prefs.motion,
         ),
     ) +
+    desktopSettings() +
     `<div class="block low">${row(t("Language", "زبان"), `<select id="language" aria-label="Language"><option value="fa"${fa() ? " selected" : ""}>فارسی</option><option value="en"${!fa() ? " selected" : ""}>English</option></select>`)}
  <details><summary>${t("Start at sign-in", "اجرا هنگام ورود به ویندوز")}</summary><p>${t("Use tools/install-autostart.ps1 from the release as administrator. To undo, use tools/uninstall-autostart.ps1.", "برای فعال‌سازی، اسکریپت tools/install-autostart.ps1 را از بستهٔ برنامه با دسترسی مدیر اجرا کنید. برای لغو از tools/uninstall-autostart.ps1 استفاده کنید.")}</p></details></div>
  <p class="fine">${t("Independent project. Not affiliated with Acer or ASUS.", "پروژهٔ مستقل و بدون وابستگی به ایسر یا ایسوس.")}</p>`

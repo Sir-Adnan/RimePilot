@@ -4,13 +4,17 @@
 mod remote;
 use remote::Snapshot;
 use serde_json::{json, Value};
+mod conflicts;
 mod dashboard;
 mod inspection;
+mod resources;
+mod tray;
+mod window;
 use crate::device::{Device, Provider};
 pub use inspection::inspect;
 mod view;
 use crate::broker::Client;
-use crate::controller::{Capabilities, Controller};
+use crate::controller::Capabilities;
 use crate::protocol::{
     format_sensor, is_predator_key, kb_timeout_label, next_gpu_mode, running_gpu_mode, usb_charge_label, FanGroup,
     FanMode, GpuMode, GpuOc, KbEffect, Rgb, Sensor, KB_BRIGHTNESS_STEP, KB_MAX_BRIGHTNESS, KB_MAX_SPEED, KB_TIMEOUTS,
@@ -18,7 +22,6 @@ use crate::protocol::{
 };
 use crate::settings;
 use crate::system::{display_adapter_ids, hidden_command, pending_gpu_mode, size_u32};
-use crate::wmi::Wmi;
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{
     GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, TRUE, WPARAM,
@@ -44,29 +47,27 @@ use windows::Win32::UI::Input::{
     GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RIDEV_INPUTSINK,
     RID_INPUT, RIM_TYPEKEYBOARD,
 };
-use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_NONE, NIIF_NOSOUND, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NOTIFYICONDATAW, NOTIFY_ICON_MESSAGE,
-};
+use windows::Win32::UI::Shell::{NIM_DELETE, NIM_MODIFY};
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, AllowSetForegroundWindow, AppendMenuW, BringWindowToTop, CreateIconIndirect, CreatePopupMenu,
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW,
     GetCursorPos, GetDlgCtrlID, GetDlgItem, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowTextW,
-    GetWindowThreadProcessId, IsDialogMessageW, IsIconic, IsWindow, IsWindowVisible, KillTimer, LoadCursorW,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SendMessageW,
-    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowTextW, ShowWindow, SwitchToThisWindow,
-    SystemParametersInfoW, TrackPopupMenu, TranslateMessage, ASFW_ANY, CW_USEDEFAULT, GWLP_USERDATA, HICON, HMENU,
-    ICONINFO, IDC_ARROW, IDNO, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_YESNOCANCEL, MF_CHECKED,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, NONCLIENTMETRICSW, RI_KEY_BREAK, RI_KEY_E0, SIZE_MINIMIZED,
-    SIZE_RESTORED, SPI_GETNONCLIENTMETRICS, SW_HIDE, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_APPCOMMAND, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_ENDSESSION, WM_HSCROLL, WM_INPUT, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-    WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETFONT, WM_SIZE, WM_TIMER, WM_USER, WNDCLASSEXW, WS_CAPTION, WS_CHILD,
-    WS_GROUP, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    GetWindowThreadProcessId, IsDialogMessageW, IsIconic, IsWindowVisible, KillTimer, LoadCursorW, MessageBoxW,
+    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow,
+    SetTimer, SetWindowLongPtrW, SetWindowTextW, ShowWindow, SwitchToThisWindow, SystemParametersInfoW, TrackPopupMenu,
+    TranslateMessage, ASFW_ANY, CW_USEDEFAULT, GWLP_USERDATA, HICON, HMENU, ICONINFO, IDC_ARROW, IDNO, IDYES,
+    MB_DEFBUTTON2, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_YESNOCANCEL, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    MF_UNCHECKED, MSG, NONCLIENTMETRICSW, RI_KEY_BREAK, RI_KEY_E0, SC_MAXIMIZE, SC_MINIMIZE, SIZE_MINIMIZED,
+    SPI_GETNONCLIENTMETRICS, SW_HIDE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_APP, WM_APPCOMMAND, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_CTLCOLORSTATIC, WM_DESTROY,
+    WM_DRAWITEM, WM_ENDSESSION, WM_GETMINMAXINFO, WM_HSCROLL, WM_INPUT, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETFONT, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WM_USER, WNDCLASSEXW, WS_CAPTION,
+    WS_CHILD, WS_GROUP, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 /// Window class; a second instance finds the running one by it.
 const CLASS: PCWSTR = w!("RustyPredator.Main");
+const INSPECT_CLASS: PCWSTR = w!("RimePilot.Inspection");
 const TITLE: &str = "RimePilot";
 
 // Control ids. Each fan group's row uses the same ids offset by `group index * FAN_ID_STRIDE`.
@@ -97,6 +98,7 @@ const ID_SENSOR: i32 = 150; // + index in Sensor::ALL
 const ID_STATUS: i32 = 160;
 const ID_ENABLE: i32 = 161;
 // Tray menu items.
+const IDM_HIDE: usize = 207;
 const IDM_MINI: usize = 206;
 const IDM_SHOW: usize = 200;
 const IDM_TURBO: usize = 201;
@@ -106,6 +108,7 @@ const IDM_ECO: usize = 204;
 const IDM_BALANCED: usize = 205;
 
 /// Tray icon callback (mouse message in the low word of lParam).
+const WM_APP_MONITOR: u32 = WM_APP + 6;
 const WM_APP_UI: u32 = WM_APP + 5;
 const WM_APP_TRAY: u32 = WM_APP + 1;
 const WM_APP_BROKER: u32 = WM_APP + 2;
@@ -151,11 +154,32 @@ const PBT_APMRESUMEAUTOMATIC_: usize = 0x12;
 /// Fan modes in radio-button order.
 const FAN_MODES: [FanMode; 3] = [FanMode::Auto, FanMode::Max, FanMode::Custom];
 
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Access {
+    Inspection,
+    Eligible,
+}
+
+impl Access {
+    fn for_launch(mode: StartMode, provider: Provider) -> Self {
+        if mode == StartMode::Inspect || provider != Provider::Triton515 {
+            Self::Inspection
+        } else {
+            Self::Eligible
+        }
+    }
+}
+
 /// Everything the window procedure works with.
 struct App {
     view: Option<view::View>,
     prefs: serde_json::Value,
     device: Device,
+    access: Access,
+    monitor: crate::inspection::Monitor,
+    resources: resources::Resources,
+    start_maximized: bool,
+    tray_state: tray::TrayState,
     ctl: Snapshot,
     client: Option<Client>,
     restart_after_mux: Option<GpuMode>,
@@ -344,6 +368,20 @@ impl App {
         if !IsWindowVisible(self.hwnd).as_bool() {
             self.tray(NIM_MODIFY, Some(msg));
         }
+    }
+
+    unsafe fn build_locked(&self) {
+        self.child(
+            w!("STATIC"),
+            "Hardware is locked. Enabling control will restore saved settings.",
+            0,
+            20,
+            20,
+            422,
+            54,
+            ID_STATUS,
+        );
+        self.child(w!("BUTTON"), "Enable hardware control", WS_TABSTOP.0, 20, 85, 240, 36, ID_ENABLE);
     }
 
     /// Create every control, one group box at a time. Controls for features this machine lacks are
@@ -570,22 +608,44 @@ impl App {
         let _ = SetWindowTextW(item(self.hwnd, ID_STATUS), &wide(text));
     }
 
-    unsafe fn refresh_sensors(&self) {
+    unsafe fn refresh_sensors(&mut self) {
+        if !IsWindowVisible(self.hwnd).as_bool() || IsIconic(self.hwnd).as_bool() {
+            return;
+        }
+        if self.view.as_ref().is_some_and(|v| v.ready) {
+            let packet = self.resources.sample();
+            self.send_ui(&packet);
+            if self.can_monitor() {
+                if let Some(packet) = self.poll_monitor() {
+                    self.send_ui(&packet);
+                }
+            }
+        }
         if self.ctl.live() {
             self.request("sample", &Value::Null);
         }
     }
-    /// Show the window in front and start sensor polling.
-    unsafe fn show(&mut self) {
-        let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
-        if let Some(v) = &self.view {
-            v.visible(true);
+    unsafe fn on_power_event(&mut self, event: usize) {
+        let resume = event == PBT_APMRESUMEAUTOMATIC_;
+        if self.ctl.live() && (event == PBT_APMPOWERSTATUSCHANGE_ || resume) {
+            self.request("power", &json!(resume));
         }
-        self.bring_to_front();
-        self.refresh_sensors();
-        SetTimer(Some(self.hwnd), TIMER_SENSORS, SENSOR_PERIOD_MS, None);
+        if resume {
+            self.pause_monitor();
+            self.refresh_sensors();
+        }
     }
-
+    unsafe fn close_window(&mut self) {
+        if self.prefs["closeTray"] == false || !self.tray_state.ready {
+            let _ = DestroyWindow(self.hwnd);
+        } else {
+            self.hide();
+        }
+    }
+    fn pause_monitor(&mut self) {
+        self.resources = resources::Resources::default();
+        self.monitor.reset();
+    }
     /// Windows only lets the foreground thread hand out focus; borrow its input queue briefly.
     unsafe fn bring_to_front(&self) {
         let fg = GetForegroundWindow();
@@ -664,72 +724,6 @@ impl App {
             self.toggle_window_from_button();
         }
         self.predator_key_held = down;
-    }
-
-    /// Hide to the tray and stop sensor polling.
-    unsafe fn hide(&mut self) {
-        if let Some(v) = &self.view {
-            v.visible(false);
-        }
-        let _ = KillTimer(Some(self.hwnd), TIMER_SENSORS);
-        let _ = ShowWindow(self.hwnd, SW_HIDE);
-    }
-
-    /// Add, update or remove the tray icon (`msg`), optionally with a balloon message.
-    unsafe fn tray(&self, msg: NOTIFY_ICON_MESSAGE, balloon: Option<&str>) {
-        let mut nid = NOTIFYICONDATAW {
-            cbSize: size_u32::<NOTIFYICONDATAW>(),
-            hWnd: self.hwnd,
-            uID: 1,
-            uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
-            uCallbackMessage: WM_APP_TRAY,
-            hIcon: self.icon_small,
-            ..Default::default()
-        };
-        let tip: Vec<u16> = TITLE.encode_utf16().collect();
-        nid.szTip[..tip.len()].copy_from_slice(&tip);
-        if let Some(text) = balloon {
-            nid.uFlags |= NIF_INFO;
-            // szInfo holds 256 units including the terminating zero.
-            let info: Vec<u16> = text.encode_utf16().take(255).collect();
-            nid.szInfo[..info.len()].copy_from_slice(&info);
-            nid.szInfoTitle[..tip.len()].copy_from_slice(&tip);
-            nid.dwInfoFlags = NIIF_NONE | NIIF_NOSOUND;
-        }
-        let _ = Shell_NotifyIconW(msg, &raw const nid);
-    }
-
-    /// Right-click menu of the tray icon; the choice arrives as `WM_COMMAND` with an IDM_* id.
-    unsafe fn tray_menu(&mut self) {
-        let Ok(menu) = CreatePopupMenu() else { return };
-        let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
-        let s = &self.ctl.settings;
-        let lang = |en: &str, fa: &str| wide(if self.view.is_none() || self.prefs["lang"] != "fa" { en } else { fa });
-        let _ = AppendMenuW(menu, MF_STRING, IDM_SHOW, &lang("Show", "نمایش"));
-        if self.ctl.live() {
-            if self.view.is_some() {
-                let _ = AppendMenuW(menu, MF_STRING, IDM_MINI, &lang("Quick panel", "پنل سریع"));
-            }
-            let _ = AppendMenuW(menu, MF_STRING | check(s.turbo), IDM_TURBO, &lang("Turbo", "توربو"));
-            let _ = AppendMenuW(menu, MF_STRING | check(s.balanced), IDM_BALANCED, &lang("Balanced", "متعادل"));
-            let _ = AppendMenuW(menu, MF_STRING | check(s.eco), IDM_ECO, &lang("Eco", "اقتصادی"));
-            if self.ctl.caps.turbo_flag {
-                let _ = AppendMenuW(
-                    menu,
-                    MF_STRING | check(s.turbo_button),
-                    IDM_TURBO_BUTTON,
-                    &lang("Watch Turbo button", "پیگیری کلید توربو"),
-                );
-            }
-        }
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, IDM_EXIT, &lang("Exit", "خروج"));
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&raw mut pt);
-        // Required so the menu closes when clicking elsewhere.
-        let _ = SetForegroundWindow(self.hwnd);
-        let _ = TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, None, self.hwnd, None);
-        let _ = DestroyMenu(menu);
     }
 
     unsafe fn toggle_mode(&self, mode: &str) {
@@ -986,10 +980,11 @@ impl App {
     unsafe fn on_menu_command(&mut self, id: usize) {
         match id {
             IDM_SHOW => {
-                self.mini(false);
                 self.show();
+                self.mini(false);
             }
-            IDM_MINI => {
+            IDM_HIDE => self.hide(),
+            IDM_MINI if self.ctl.live() => {
                 self.show();
                 self.mini(true);
             }
@@ -1008,20 +1003,26 @@ impl App {
 
     /// `WM_SIZE`: stop polling the sensors while minimized, resume when restored.
     unsafe fn on_size(&mut self, kind: usize) {
+        if kind == SIZE_MINIMIZED as usize && self.tray_state.ready && self.prefs["minimizeTray"] == true {
+            self.hide();
+            return;
+        }
         if let Some(v) = &self.view {
             v.resize(self.hwnd);
+            self.sync_caption();
             let show = kind != SIZE_MINIMIZED as usize && IsWindowVisible(self.hwnd).as_bool();
             v.visible(show);
             if show {
                 SetTimer(Some(self.hwnd), TIMER_SENSORS, SENSOR_PERIOD_MS, None);
             } else {
+                self.pause_monitor();
                 let _ = KillTimer(Some(self.hwnd), TIMER_SENSORS);
             }
             return;
         }
         if kind == SIZE_MINIMIZED as usize {
             let _ = KillTimer(Some(self.hwnd), TIMER_SENSORS);
-        } else if kind == SIZE_RESTORED as usize && IsWindowVisible(self.hwnd).as_bool() {
+        } else if self.ctl.live() && IsWindowVisible(self.hwnd).as_bool() {
             self.refresh_sensors();
             SetTimer(Some(self.hwnd), TIMER_SENSORS, SENSOR_PERIOD_MS, None);
         }
@@ -1042,6 +1043,7 @@ impl App {
     /// The window is closing for good (Exit): remove the tray icon and timers, and leave no fan
     /// curve unguarded (fans back to Auto, Eco's limits removed).
     unsafe fn on_destroy(&mut self) {
+        self.save_window();
         self.tray(NIM_DELETE, None);
         let _ = KillTimer(Some(self.hwnd), TIMER_SENSORS);
         self.client = None;
@@ -1079,8 +1081,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             a.refresh_sensors();
             LRESULT(0)
         }
+        WM_APP_MONITOR => {
+            a.monitor_reply();
+            LRESULT(0)
+        }
         WM_APP_BROKER => {
             a.reply();
+            LRESULT(0)
+        }
+        WM_GETMINMAXINFO if lp.0 != 0 => {
+            a.limit_size(lp);
+            LRESULT(0)
+        }
+        WM_SYSCOMMAND
+            if wp.0 & 0xfff0 == SC_MINIMIZE as usize && a.tray_state.ready && a.prefs["minimizeTray"] == true =>
+        {
+            a.hide();
+            LRESULT(0)
+        }
+        WM_SYSCOMMAND if wp.0 & 0xfff0 == SC_MAXIMIZE as usize && a.is_mini() => {
+            a.mini(false);
             LRESULT(0)
         }
         WM_SIZE => {
@@ -1088,15 +1108,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_CLOSE => {
-            a.hide();
+            a.close_window();
             LRESULT(0)
         }
         WM_APP_TRAY => {
-            match u32::from(loword(lp.0.cast_unsigned())) {
-                WM_LBUTTONUP | WM_LBUTTONDBLCLK => a.show(),
-                WM_RBUTTONUP | WM_CONTEXTMENU => a.tray_menu(),
-                _ => {}
-            }
+            a.tray_click(u32::from(loword(lp.0.cast_unsigned())));
             LRESULT(0)
         }
         WM_APP_SHOW => {
@@ -1120,9 +1136,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_POWERBROADCAST => {
-            if a.ctl.live() && matches!(wp.0, PBT_APMPOWERSTATUSCHANGE_ | PBT_APMRESUMEAUTOMATIC_) {
-                a.request("power", &json!(wp.0 == PBT_APMRESUMEAUTOMATIC_));
-            }
+            a.on_power_event(wp.0);
             LRESULT(1)
         }
         WM_CTLCOLORSTATIC => {
@@ -1142,7 +1156,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         _ if msg == a.taskbar_created && msg != 0 => {
             // Explorer restarted: the tray icon is gone, add it again.
-            a.tray(NIM_ADD, None);
+            a.restore_tray();
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
@@ -1166,7 +1180,10 @@ unsafe fn error_box(text: &str) {
 /// Another instance is already running: ask it to show (or, for `--toggle`, show or hide) its
 /// window.
 unsafe fn signal_running_instance(mode: StartMode) {
-    if let Ok(h) = FindWindowW(CLASS, None) {
+    if mode == StartMode::Hidden {
+        return;
+    }
+    if let Ok(h) = FindWindowW(mode.class(), None) {
         // Let the running instance take focus from whoever has it now.
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let msg = if mode == StartMode::Toggle { WM_APP_TOGGLE } else { WM_APP_SHOW };
@@ -1177,6 +1194,8 @@ unsafe fn signal_running_instance(mode: StartMode) {
 /// How the app was started (see main.rs for the command line).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StartMode {
+    /// An independent read-only viewer, even on a matched machine.
+    Inspect,
     /// Open the window.
     Window,
     /// Force the classic Win32 controls.
@@ -1188,9 +1207,19 @@ pub enum StartMode {
     Toggle,
 }
 
+impl StartMode {
+    fn class(self) -> PCWSTR {
+        if self == Self::Inspect {
+            INSPECT_CLASS
+        } else {
+            CLASS
+        }
+    }
+}
+
 /// Register the window class and create the (still hidden) main window, sized for the layout
 /// at the system DPI. Returns the window and the DPI scale.
-unsafe fn create_main_window(icon: HICON, icon_small: HICON) -> Option<(HWND, f32)> {
+unsafe fn create_main_window(icon: HICON, icon_small: HICON, class: PCWSTR) -> Option<(HWND, f32)> {
     let hinst = GetModuleHandleW(None).unwrap_or_default();
     let wc = WNDCLASSEXW {
         cbSize: size_u32::<WNDCLASSEXW>(),
@@ -1200,7 +1229,7 @@ unsafe fn create_main_window(icon: HICON, icon_small: HICON) -> Option<(HWND, f3
         hIconSm: icon_small,
         hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
         hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
-        lpszClassName: CLASS,
+        lpszClassName: class,
         ..Default::default()
     };
     RegisterClassExW(&raw const wc);
@@ -1211,13 +1240,14 @@ unsafe fn create_main_window(icon: HICON, icon_small: HICON) -> Option<(HWND, f3
         | WS_CAPTION
         | WS_SYSMENU
         | WS_MINIMIZEBOX
+        | WS_MAXIMIZEBOX
         | windows::Win32::UI::WindowsAndMessaging::WS_THICKFRAME;
     // Client area 460 x 572 at 96 DPI (the layout in `build`).
     let mut rc = RECT { left: 0, top: 0, right: scale_px(460, scale), bottom: scale_px(572, scale) };
     let _ = AdjustWindowRectEx(&raw mut rc, style, false, WINDOW_EX_STYLE(0));
     let hwnd = CreateWindowExW(
         WINDOW_EX_STYLE(0),
-        CLASS,
+        class,
         &wide(TITLE),
         style,
         CW_USEDEFAULT,
@@ -1253,23 +1283,47 @@ unsafe fn message_loop(hwnd: HWND, classic: bool) {
     }
 }
 
-unsafe fn center_dashboard(hwnd: HWND, scale: f32) {
-    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOZORDER};
-    let mut rc = RECT::default();
-    let _ =
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&raw mut rc).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-    let w = scale_px(1100, scale).min((rc.right - rc.left - 24).max(460));
-    let h = scale_px(835, scale).min((rc.bottom - rc.top - 24).max(420));
-    let _ = SetWindowPos(
+unsafe fn create_app(
+    (hwnd, scale): (HWND, f32),
+    (icon, icon_small): (HICON, HICON),
+    device: Device,
+    access: Access,
+    view: Option<view::View>,
+    prefs: Value,
+) -> Box<App> {
+    let classic = view.is_none();
+    let start_maximized = !classic && window::initial_layout(hwnd, scale, &prefs);
+    Box::new(App {
+        view,
+        device,
+        prefs,
+        access,
+        monitor: crate::inspection::Monitor::default(),
+        resources: resources::Resources::default(),
+        start_maximized,
+        tray_state: tray::TrayState::default(),
+        ctl: Snapshot::default(),
+        client: None,
+        restart_after_mux: None,
         hwnd,
-        None,
-        rc.left + (rc.right - rc.left - w) / 2,
-        rc.top + (rc.bottom - rc.top - h) / 2,
-        w,
-        h,
-        SWP_NOZORDER | SWP_NOACTIVATE,
-    );
+        font: message_font(),
+        icon,
+        icon_small,
+        scale,
+        syncing: false,
+
+        taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+        custom_colors: [COLORREF(WHITE); 16],
+        sensor_text: vec![String::new(); Sensor::ALL.len()],
+        predator_key_held: false,
+        predator_key_pressed_at: None,
+        debug: open_debug_log(),
+        gpu_mode_running: running_gpu_mode(&display_adapter_ids()),
+        gpu_mode_next: None,
+    })
 }
+#[cfg(test)]
+mod desktop_tests;
 
 /// Run the app until Exit; returns the process exit code. Only one instance runs: a second
 /// one just signals the first and exits.
@@ -1279,7 +1333,12 @@ pub fn run(mode: StartMode) -> i32 {
         return 1;
     }
     unsafe {
-        let Ok(_mutex) = CreateMutexW(None, true, w!("Local\\RustyPredator.Instance")) else {
+        let name = if mode == StartMode::Inspect {
+            w!("Local\\RimePilot.Inspection")
+        } else {
+            w!("Local\\RustyPredator.Instance")
+        };
+        let Ok(_mutex) = CreateMutexW(None, true, name) else {
             return 1;
         };
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -1287,10 +1346,10 @@ pub fn run(mode: StartMode) -> i32 {
             return 0;
         }
         let device = Device::detect();
-        if device.provider != Provider::Triton515 {
-            return inspection::show(&device);
+        let access = Access::for_launch(mode, device.provider);
+        if access == Access::Eligible {
+            settings::migrate_old_folder();
         }
-        settings::migrate_old_folder();
 
         let _ = InitCommonControlsEx(&INITCOMMONCONTROLSEX {
             dwSize: size_u32::<INITCOMMONCONTROLSEX>(),
@@ -1298,67 +1357,45 @@ pub fn run(mode: StartMode) -> i32 {
         });
         let icon = make_icon(32);
         let icon_small = make_icon(16);
-        let Some((hwnd, scale)) = create_main_window(icon, icon_small) else {
+        let Some((hwnd, scale)) = create_main_window(icon, icon_small, mode.class()) else {
             error_box("Could not create the main window.");
             return 1;
         };
-        let font = message_font();
 
-        let view = if mode == StartMode::Classic { None } else { view::View::create(hwnd).ok() };
+        let view =
+            if mode == StartMode::Classic && access == Access::Eligible { None } else { view::View::create(hwnd).ok() };
         let classic = view.is_none();
-        if !classic {
-            center_dashboard(hwnd, scale);
+        if access == Access::Inspection && classic {
+            error_box(&format!("Read only · فقط خواندنی\n{}", device.info(true)));
+            return 1;
         }
-        let app = Box::into_raw(Box::new(App {
-            view,
+        let app = Box::into_raw(create_app(
+            (hwnd, scale),
+            (icon, icon_small),
             device,
-            prefs: dashboard::preferences(),
-            ctl: Snapshot::default(),
-            client: None,
-            restart_after_mux: None,
-            hwnd,
-            font,
-            icon,
-            icon_small,
-            scale,
-            syncing: false,
-
-            taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
-            custom_colors: [COLORREF(WHITE); 16],
-            sensor_text: vec![String::new(); Sensor::ALL.len()],
-            predator_key_held: false,
-            predator_key_pressed_at: None,
-            debug: open_debug_log(),
-            gpu_mode_running: running_gpu_mode(&display_adapter_ids()),
-            gpu_mode_next: None,
-        }));
+            access,
+            view,
+            dashboard::preferences(),
+        ));
         let a = &mut *app;
         if classic {
-            a.child(
-                w!("STATIC"),
-                "Hardware is locked. Enabling control will restore saved settings.",
-                0,
-                20,
-                20,
-                422,
-                54,
-                ID_STATUS,
-            );
-            a.child(w!("BUTTON"), "Enable hardware control", WS_TABSTOP.0, 20, 85, 240, 36, ID_ENABLE);
+            a.build_locked();
         }
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, app as isize);
-        a.tray(NIM_ADD, None);
+        a.add_tray();
         if !classic {
             let _ = PostMessageW(Some(hwnd), WM_APP_UI, WPARAM(0), LPARAM(0));
         }
         // Keyboard raw input (also when in the background) for the PredatorSense button.
         // HID usage page 1 (generic desktop), usage 6 (keyboard).
         let kbd = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x06, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd };
-        if RegisterRawInputDevices(&[kbd], size_u32::<RAWINPUTDEVICE>()).is_err() {
+        if a.access == Access::Eligible && RegisterRawInputDevices(&[kbd], size_u32::<RAWINPUTDEVICE>()).is_err() {
             a.set_status("PredatorSense button unavailable (raw input registration failed)");
         }
-        if mode == StartMode::Hidden {
-            a.hide();
+        if mode == StartMode::Hidden && a.tray_state.ready {
+            if let Some(v) = &a.view {
+                v.visible(false);
+            }
         } else {
             a.show();
         }
@@ -1378,6 +1415,16 @@ pub fn run(mode: StartMode) -> i32 {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn inspection_cannot_offer_control_even_with_an_exact_profile() {
+        for provider in [Provider::Windows, Provider::AsusInventory, Provider::AcerProbe, Provider::Triton515] {
+            assert!(Access::for_launch(StartMode::Inspect, provider) == Access::Inspection);
+            for mode in [StartMode::Hidden, StartMode::Classic, StartMode::Window, StartMode::Toggle] {
+                assert_eq!(Access::for_launch(mode, provider) == Access::Eligible, provider == Provider::Triton515);
+            }
+        }
+    }
 
     /// Every control id `build` creates.
     fn control_ids() -> Vec<i32> {
@@ -1450,18 +1497,18 @@ mod tests {
 
     #[test]
     fn menu_message_and_timer_ids_are_distinct() {
-        let menu = [IDM_MINI, IDM_SHOW, IDM_TURBO, IDM_EXIT, IDM_TURBO_BUTTON, IDM_ECO, IDM_BALANCED];
+        let menu = [IDM_HIDE, IDM_MINI, IDM_SHOW, IDM_TURBO, IDM_EXIT, IDM_TURBO_BUTTON, IDM_ECO, IDM_BALANCED];
         assert_eq!(menu.iter().collect::<HashSet<_>>().len(), menu.len());
         // 0 is the separator's id.
         assert!(!menu.contains(&0));
-        let messages = [WM_APP_UI, WM_APP_TRAY, WM_APP_BROKER, WM_APP_SHOW, WM_APP_TOGGLE];
+        let messages = [WM_APP_MONITOR, WM_APP_UI, WM_APP_TRAY, WM_APP_BROKER, WM_APP_SHOW, WM_APP_TOGGLE];
         assert_eq!(messages.iter().collect::<HashSet<_>>().len(), messages.len());
         assert!(messages.iter().all(|&m| (WM_APP..0xC000).contains(&m)));
     }
 
     #[test]
     fn tray_texts_fit_the_notify_icon_buffers() {
-        let nid = NOTIFYICONDATAW::default();
+        let nid = windows::Win32::UI::Shell::NOTIFYICONDATAW::default();
         let title = TITLE.encode_utf16().count();
         assert!(title < nid.szTip.len());
         assert!(title < nid.szInfoTitle.len());

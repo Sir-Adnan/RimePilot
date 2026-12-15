@@ -1,0 +1,110 @@
+import { Ink, Motion, Label, Panel, Symbol } from "components.slint";
+
+export struct CommandItem { action: string, title: string }
+export global Finder {
+    pure callback search(string,bool) -> [CommandItem];
+}
+
+export component CommandPalette inherits FocusScope {
+    in property <bool> fa;
+    callback run(string);
+    private property <[CommandItem]> results: Finder.search(input.text,fa);
+    private property <int> selected;
+    private property <int> start: max(0, min(selected - 2,results.length - 6));
+    private property <bool> ready;
+    private property <float> show: ready ? 1 : 0;
+    animate show { duration: Motion.fast; easing: ease-out; }
+    init => {input.focus(); ready=true;}
+    function move-by(n:int) {
+        if results.length > 0 {selected=mod(selected + n + results.length,results.length);}
+    }
+    capture-key-pressed(e) => {
+        if e.text == Key.Escape || (e.modifiers.control && (e.text == "k" || e.text == "K" || e.text == "ن")) {
+            root.run(""); return accept;
+        }
+        if e.text == Key.DownArrow || e.text == Key.UpArrow || e.text == Key.Tab {
+            root.move-by(e.text == Key.UpArrow || e.modifiers.shift ? -1 : 1);
+            return accept;
+        }
+        if e.text == Key.Return {
+            if root.selected < root.results.length {root.run(root.results[root.selected].action);}
+            return accept;
+        }
+        return reject;
+    }
+    Rectangle {background: #060815.with-alpha(0.58 * root.show);}
+    TouchArea {clicked => {root.run("");}}
+    Panel {
+        width: 536px; height: 394px; y: (parent.height - self.height)*0.38 + (1-root.show)*12px;
+        opacity: root.show;
+        TouchArea {
+            clicked => {input.focus();}
+            scroll-event(e) => {
+                if e.delta-y != 0px {root.selected=clamp(root.selected+(e.delta-y>0px ? -1 : 1),0,max(0,root.results.length - 1));}
+                return accept;
+            }
+        }
+        Rectangle {
+            y: 13px; height: 46px; width: parent.width - 26px; border-radius: 12px;
+            background: Ink.canvas; border-width: 1px; border-color: Ink.gold.with-alpha(0.54);
+            Symbol {width: 20px; x: root.fa ? parent.width - 34px : 14px; source: @image-url("icons/Search.svg"); tone: Ink.gold;}
+            if input.text == "": Label {
+                width: parent.width - 108px; x: root.fa ? 62px : 46px;
+                horizontal-alignment: root.fa ? right : left; font-size: 15px;
+                text: root.fa ? "جست‌وجوی فرمان یا صفحه…" : "Search commands and pages…";
+            }
+            input := TextInput {
+                width: parent.width - 108px; x: root.fa ? 62px : 46px;
+                single-line: true; font-size: 15px; color: Ink.white; vertical-alignment: center;
+                horizontal-alignment: root.fa ? right : left;
+                accessible-label: root.fa ? "جست‌وجوی فرمان" : "Find a command";
+                edited => {root.selected=0;}
+            }
+            Rectangle {
+                x: root.fa ? 12px : parent.width - 51px; width: 39px; height: 23px;
+                border-radius: 6px; border-color: Ink.edge; border-width: 1px;
+                Label {text: "Esc"; font-size: 12px;}
+                TouchArea { mouse-cursor: pointer; clicked => {root.run("");} }
+            }
+        }
+        if root.results.length == 0: Label {
+            text: root.fa ? "فرمانی پیدا نشد" : "No matching commands";
+        }
+        if root.results.length > 0: Rectangle {
+            width: parent.width - 28px; y: 70px + 46px * (root.selected - root.start);
+            height: 42px; border-radius: 10px; background: Ink.tint;
+            animate y {duration:Motion.smooth ? 145ms : 0ms; easing:ease-out;}
+            Rectangle {width: 3px; height: 18px; x: root.fa ? parent.width - self.width : 0px; background: Ink.gold; border-radius: 2px;}
+        }
+        for i in min(root.results.length,6): Rectangle {
+            width: parent.width - 28px; height: 42px; y: 70px + i*46px; border-radius: 10px;
+            private property <CommandItem> item: root.results[root.start+i];
+            private property <bool> current: i + root.start == root.selected;
+            background: hot.has-hover && !current ? Ink.white.with-alpha(0.055) : transparent;
+            Symbol {
+                x: root.fa ? parent.width - 33px : 15px; tone: parent.current ? Ink.gold : Ink.dim;
+                private property <string> id: parent.item.action;
+                source: id == "overview" ? @image-url("icons/Grid.svg") : id == "heat" ? @image-url("icons/Thermal.svg")
+                    : id == "analysis" ? @image-url("icons/Pulse.svg") : id == "cooling" ? @image-url("icons/Fan.svg")
+                    : id == "performance" ? @image-url("icons/Gauge.svg") : id == "overlay" ? @image-url("icons/Game.svg")
+                    : id == "system" ? @image-url("icons/Laptop.svg") : id == "lighting" ? @image-url("icons/Keyboard.svg")
+                    : id == "settings" ? @image-url("icons/Settings.svg") : id == "themes" || id == "gallery" ? @image-url("icons/Paint.svg")
+                    : id == "quick" || id == "layout" ? @image-url("icons/Layout.svg") : @image-url("icons/Info.svg");
+            }
+            Label {
+                width: parent.width - 96px; horizontal-alignment: root.fa ? right : left;
+                color: parent.current ? Ink.gold : Ink.white; text: parent.item.title; font-size: 15px; font-weight: 600;
+            }
+            if current: Label {x: root.fa ? 14px : parent.width - 54px; width: 40px; text: "Enter"; color: Ink.gold; font-size: 12px;}
+            hot := TouchArea {mouse-cursor: pointer; clicked => {root.run(parent.item.action);}}
+        }
+        Rectangle {y: 350px; height: 1px; width: parent.width - 32px; background: Ink.edge;}
+        Label {
+            y: 351px; height: 40px; width: parent.width - 48px; font-size: 12px;
+            horizontal-alignment: root.fa ? right : left;
+            text: root.fa ? "انتخاب با کلیدهای بالا و پایین   ·   اجرا با Enter" : "↑  ↓   Navigate      ·      Enter   Open";
+        }
+        Label { y: 351px; height: 40px; x: root.fa ? 18px : parent.width - 78px; width: 60px;
+            text: (root.results.length > 0 ? root.selected + 1 : 0) + " / " + root.results.length; }
+    }
+}

@@ -1,0 +1,60 @@
+import { Motion, Ink, Label, Symbol } from "components.slint";
+import { WorkspaceData } from "workspace.slint";
+
+// A transient receipt in the footer. Never steals focus or covers controls.
+// Only committed state changes trigger a receipt, never hover or a pending request.
+export component StatusReceipt inherits Rectangle {
+    in property <WorkspaceData> state;
+    in property <bool> fa;
+    in property <bool> suppressed;
+    in property <int> confirmations;
+    private property <bool> saved;
+    changed confirmations => {
+        if !root.suppressed && !root.state.pending && !root.state.fallback {
+            saved=true; showing=true; dismiss.restart();
+        }
+    }
+    private property <string> current: state.fallback && state.live ? "fallback" :
+        state.live ? state.profile : state.observing ? "sensors" : "monitor";
+    private property <bool> showing;
+    private property <bool> ready;
+    init => {ready = true;}
+    changed current => {
+        if root.ready && !root.suppressed && !root.state.pending {
+            saved = false; showing = true;
+            dismiss.restart();
+        }
+    }
+    changed suppressed => {if root.suppressed {showing = false;}}
+    dismiss := Timer {running: false; interval: 3s; triggered => {root.showing=false; self.running=false;} }
+    out property <bool> on-screen: amount > 0;
+    private property <float> amount: showing && !suppressed ? 1 : 0;
+    animate amount {duration:Motion.fast; easing:cubic-bezier(0.18,0.82,0.28,1);}
+    private property <color> tone: saved ? Ink.sage : state.fallback ? Ink.rose : Ink.gold;
+    private property <string> label: saved ? (fa ? "تغییرات اعمال شد" : "Changes applied") : current == "fallback" ? (fa ? "حسگر ناپایدار  ·  فن خودکار" : "Sensor fallback  ·  Fans on Auto")
+        : current == "sensors" ? (fa ? "پایش حسگرها فعال شد" : "Sensor monitoring active")
+        : current == "monitor" ? (fa ? "پایش بدون کنترل" : "Monitoring only")
+        : current == "eco" ? (fa ? "حالت اقتصادی" : "Eco active")
+        : current == "balanced" ? (fa ? "حالت متعادل" : "Balanced active")
+        : current == "turbo" ? (fa ? "حالت توربو" : "Turbo active")
+        : current == "auto" ? (fa ? "کنترل خودکار فن" : "Automatic fans")
+        : (fa ? "حالت دستی" : "Manual settings");
+    if amount > 0: Rectangle {
+        y: (1 - root.amount) * 7px;
+        opacity: root.amount;
+        background: Ink.canvas;
+        Rectangle {
+            height: 27px; border-radius: 10px;
+            background: root.tone.with-alpha(0.12);
+            Symbol {width: 15px; x: root.fa ? parent.width - 26px : 11px; tone: root.tone; source: root.saved ? @image-url("icons/Check.svg") : @image-url("icons/Pulse.svg");
+                transform-scale: 0.6 + root.amount*0.4;
+                transform-rotation: (root.amount - 1)*24deg;
+            }
+            Label {
+                x: root.fa ? 8px : 33px; width: parent.width - 41px;
+                horizontal-alignment: root.fa ? right : left;
+                font-size: 12px; font-weight: 600; color: root.tone; text: root.label;
+            }
+        }
+    }
+}

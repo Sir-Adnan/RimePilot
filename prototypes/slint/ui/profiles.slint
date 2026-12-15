@@ -1,0 +1,141 @@
+import { Gaming } from "gaming.slint";
+import { Wave, Motion, Ink, Symbol, Label, Spotlight } from "components.slint";
+import { WorkspaceData } from "workspace.slint";
+
+import { Airflow } from "airflow.slint";
+
+export component Profiles inherits Rectangle {
+    in property <bool> fa;
+    in property <WorkspaceData> data;
+    in property <bool> turbo-ready;
+    in property <bool> paused;
+    callback choose(int);
+    callback explain(string);
+    private property <int> over: -1;
+    private property <length> inset: clamp(self.width * 0.028, 22px, 44px);
+    private property <[string]> hints: fa ?
+        ["کنترل هر دو گروه فن با لپ‌تاپ", "منحنی کم‌مصرف و محدودیت توان", "تعادل دما و صدای فن", "حداکثر عملکرد با برق و شارژ کافی"] :
+        ["Firmware controls both fan groups", "Power limits and an efficient fan curve", "Balance fan noise and temperature", "Peak performance on AC power"];
+    private property <[string]> names: fa ? ["خودکار","اقتصادی","متعادل","توربو"] : ["Auto","Eco","Balanced","Turbo"];
+    private property <[string]> modes: ["auto","eco","balanced","turbo"];
+    private property <[color]> tones: [#8dcfff, #71eab6, #ffcb87, #ff9187];
+    private property <int> active: !data.live ? -1 : data.profile == "turbo" ? 3 : data.profile == "balanced" ? 2 : data.profile == "eco" ? 1 : data.profile == "auto" ? 0 : -1;
+    private property <int> focus-mode: over >= 0 ? over : active;
+    private property <color> accent: focus-mode >= 0 ? tones[focus-mode] : Ink.light ? #b7a4ff : Ink.gold;
+    animate accent { duration: Motion.glide; }
+    background: #101522; clip: true; border-radius: 17px;
+    // Never cache the changing borrowed GL texture. Reuse the complete
+    // clipped hero after the wave settles, while other cards are animating.
+    private property <Wave> wave: Motion.wave;
+    changed wave => {settle.restart();}
+    settle := Timer {running: true; interval: 180ms; triggered => {self.running=false;}}
+    cache-rendering-hint: Motion.smooth && !settle.running && !surface.has-hover && over < 0;
+    Airflow {
+        width: min(parent.width * 0.72, parent.width - 275px); x: root.fa ? 0 : parent.width - self.width;
+        transform-scale-x: root.fa ? -1 : 1; tone: root.accent; paused: root.paused; mode: root.focus-mode;
+    }
+    surface := TouchArea {}
+    Spotlight {
+        active: surface.has-hover && !root.paused && Motion.smooth;
+        px: surface.mouse-x; py: surface.mouse-y; tone: root.accent; corner: 17px;
+    }
+    Rectangle {
+        x: root.fa ? parent.width - self.width - root.inset : root.inset;
+        width: clamp(parent.width * 0.395, 391px, 510px);
+        if Ink.gaming: Image {
+            width: 22px; height: self.width; y: parent.height * 0.155 - self.height/2;
+            x: root.fa ? parent.width - self.width : 0px;
+            source: @image-url("icons/Wing.svg");
+            transform-scale: root.over >= 0 ? 1.12 : 1;
+            animate transform-scale {duration:Motion.glide; easing:ease-out;}
+        }
+        if !Ink.gaming: Rectangle {
+            width: 18px; height: 18px; y: parent.height * 0.155 - 9px;
+            x: root.fa ? parent.width - 13px : -5px;
+            background: @radial-gradient(circle, root.accent.with-alpha(0.42), transparent 74%);
+            Rectangle {width: 6px; height: 6px; background: root.accent; border-radius: 3px;}
+        }
+        Label {
+            width: parent.width - (Ink.gaming ? 27px : 17px); x: root.fa ? 0 : parent.width - self.width;
+            y: parent.height * 0.155 - 10px; height: 20px;
+            text: root.fa ? "حالت عملکرد" : "PERFORMANCE MODE";
+            color: root.accent; font-size: root.fa ? 13px : 11px; font-weight: 600;
+            letter-spacing: root.fa ? 0px : 1.8px; horizontal-alignment: root.fa ? right : left;
+        }
+        Label {
+            // Leave room for Ario's dots above the baseline in the compact banner.
+            private property <bool> ario: Ink.gaming && root.fa;
+            width: parent.width; y: parent.height * (ario ? 0.21 : 0.195); height: parent.height * 0.295;
+            font-family: Ink.heading(root.fa); font-weight: ario ? 400 : 600;
+            font-size: min(54px,parent.height * (ario ? 0.215 : 0.235));
+            text: !root.data.live ? (root.fa ? "پایش سیستم" : "Monitoring") : root.active < 0 ? (root.fa ? "دستی" : "Manual") : root.names[root.active];
+            horizontal-alignment: root.fa ? right : left; color: #f5f7ff;
+            letter-spacing: root.fa ? 0 : Ink.gaming ? -0.7px : -1.6px;
+        }
+        Label {
+            width: parent.width; height: 25px; y: parent.height * 0.56 - 12px;
+            text: root.data.pending ? root.data.note
+                : root.data.fallback ? (root.fa ? "فن خودکار  ·  در انتظار دمای پایدار" : "Fans on Auto  ·  Waiting for stable readings")
+                : root.over < 0 && Gaming.applied && Gaming.matched >= 0 && Gaming.matched < Gaming.rules.length ?
+                    (root.fa ? "پروفایل بازی  ·  " : "Game profile  ·  ") + Gaming.rules[Gaming.matched].name
+                : root.focus-mode >= 0 ? root.hints[root.focus-mode]
+                : root.data.live ? (root.fa ? "تنظیم جداگانهٔ فن‌ها و گرافیک" : "Individual fan and GPU settings")
+                : root.data.observing ? (root.fa ? "پایش حسگرها بدون تغییر تنظیمات" : "Sensor access active  ·  Read only")
+                : root.data.can-enable ? (root.fa ? "کنترل را فعال و درخواست ویندوز را تأیید کنید" : "Select Enable control, then approve in Windows")
+                : (root.fa ? "فقط خواندنی  ·  کنترل غیرفعال" : "Read only  ·  Controls locked");
+            font-size: parent.height < 165px ? 13px : 14px; color: #c8d1df;
+            horizontal-alignment: root.fa ? right : left;
+        }
+        Rectangle {
+            height: clamp(parent.height * 0.23, 34px, 48px);
+            y: parent.height * 0.795 - self.height / 2; border-radius: 11px;
+            background: #080b14c2; border-width: 1px; border-color: #344052;
+            for icon[i] in [@image-url("icons/Auto.svg"),@image-url("icons/Eco.svg"),@image-url("icons/Balance.svg"),@image-url("icons/Turbo.svg")]: Rectangle {
+                width: (parent.width - 8px) * (i == 2 ? 0.295 : 0.235);
+                private property <length> offset: (parent.width - 8px) * (i * 0.235 + (i == 3 ? 0.06 : 0));
+                x: root.fa ? parent.width - self.width - 4px - offset : 4px + offset;
+                height: parent.height - 6px; border-radius: 8px;
+                private property <bool> allowed: root.data.live && !root.data.busy && root.data.entries.length > i && root.data.entries[i].enabled && (i != 3 || root.turbo-ready);
+                private property <color> button-ink: root.active == i || tap.has-hover ? root.tones[i] : #c3cfdf;
+                accessible-role: button; accessible-label: root.names[i] + "  " + root.hints[i];
+                accessible-action-default => {self.select-mode();}
+                background: root.active == i ? button-ink.with-alpha(0.17) : tap.has-hover ? #ffffff0e : transparent;
+                border-color: button-ink; border-width: key.has-focus ? 1px : 0;
+                animate background {duration: Motion.fast;}
+                animate button-ink {duration: Motion.fast;}
+                Spotlight {
+                    active: tap.has-hover; px: tap.mouse-x; py: tap.mouse-y;
+                    small: true; corner: 8px; tone: root.tones[i];
+                }
+                HorizontalLayout {
+                    alignment: center; spacing: 6px;
+                    Rectangle {
+                        width: 16px;
+                        Symbol {
+                            width: 16px; source: icon; tone: button-ink;
+                            transform-scale: Motion.smooth && tap.has-hover ? 1.15 : 1;
+                            animate transform-scale {duration: Motion.fast; easing: ease-out;}
+                        }
+                    }
+                    Label {text: root.names[i]; color: button-ink; font-family: Ink.heading(root.fa); font-size: Ink.gaming && root.fa ? 15px : 13px; font-weight: Ink.gaming && root.fa ? 400 : 600;}
+                }
+                function select-mode() {
+                    if (allowed) {root.choose(i);}
+                    else if (!root.data.live) {root.explain(root.data.note);}
+                    else if (!root.data.busy) {root.explain(i == 3 && !root.turbo-ready ? (root.fa ? "برق و شارژ کافی لازم است" : "Turbo needs AC power and sufficient charge") : (root.fa ? "پشتیبانی نمی‌شود" : "Unavailable on this device"));}
+                }
+                key := FocusScope {
+                    key-pressed(e) => {
+                        if (e.text == Key.Return || e.text == " ") {parent.select-mode(); return accept;}
+                        return reject;
+                    }
+                }
+                tap := TouchArea {
+                    mouse-cursor: allowed ? pointer : help;
+                    changed has-hover => {if (self.has-hover) {root.over = i;} else if (root.over == i) {root.over = -1;}}
+                    clicked => {parent.select-mode();}
+                }
+            }
+        }
+    }
+}

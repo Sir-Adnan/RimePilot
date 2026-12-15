@@ -1,95 +1,39 @@
 # PredatorSense button
 
-The PredatorSense button above the keyboard opened Acer's app. RimePilot can use it in two ways:
+## Recommended setup on Predator Triton 500 PT515-51
 
-| | Setup | What the button does |
-|---|---|---|
-| **App running** (in the tray or open) | none | Opens the window, or hides it to the tray if it is already in front |
-| **App closed** | one-time script + restart | Starts RimePilot with its window open |
+1. Open the native app normally. In **Settings**, enable **PredatorSense key**.
+2. Turn on **Close to tray** and **Start at sign-in** to keep the lightweight tray host available after closing the dashboard and after restarting Windows.
+3. Press the dedicated PredatorSense button to show the dashboard. Press again with RimePilot in front to hide it. **Exit** from the tray stops the listener.
 
-## While RimePilot is running
+The opt-in listener uses Windows Raw Input. It keeps only the matched key state and press time. It does not record text, block input or modify Windows keyboard mappings. Repeated key-down messages and a possible launcher echo are suppressed. Inspection and benchmark sessions never listen. The button can also be enabled for one initial host launch with `--predator-key`. Use `--toggle` from an external launcher for any model.
 
-Nothing to set up. RimePilot listens to the button directly, through raw keyboard input,
-whichever window is in front. Press it once to bring the window up, and again to hide it.
+Avoid enabling two vendor launchers for the same key. The setting is specific to Acer PT515-51. Even other Triton variants can report different events. A real press and logon test on this model are still needed.
 
-If you [start RimePilot at logon](installation.md#start-at-logon), this is all you need: it is
-always running in the tray.
+## Starting after full exit
 
-## Make the button start RimePilot when it is closed
+The optional **PredatorKey.ps1** next to the native executable maps the measured `E0 75` key to Windows **Launch App 1** (`E0 6B`). This keyboard remap affects **all Windows users** and requires a restart. The shortcut in `%LOCALAPPDATA%\RimePilot\PT515-51.lnk` targets the current copy of `RimePilot.exe --toggle` for your account only. Other Launch App 1 buttons may also launch RimePilot. Explorer may ignore the press while an elevated window is focused.
 
-Windows doesn't know what to do with the PredatorSense button by itself. Its scan code (`E0 75`)
-isn't a standard key. The setup script fixes that:
+Use this only if you need launch after **Exit**. Turn off the in-app listener when using the remap. Do not combine with the old scheduled task scripts. The new script refuses an existing AppKey 17 binding or a conflicting source scan code.
 
-1. It turns the button into a standard key, **Launch App 1** (`E0 6B`), with a keyboard remap.
-   Any remaps you already have are kept.
-2. It makes Launch App 1 open a shortcut. This is for your user only; Windows' default for
-   Launch App 1 ("This PC") stays in place for other users.
-3. The shortcut starts a scheduled task, **RimePilot (button)**, that runs
-   `RimePilot.exe --toggle` with standard rights. Hardware access is approved separately. It runs a copy in `C:\Program Files\RimePilot`, where only administrators can
-   write, so no other program can swap it out. It runs through a hidden console, so nothing
-   flashes on screen.
-4. `--toggle` starts the app with its window open. If RimePilot is already running, it just
-   shows or hides the window instead of starting a second copy.
-
-### Install
-
-In an **administrator** PowerShell in the RimePilot folder (see
-[Running the setup scripts](installation.md#running-the-setup-scripts)):
+Review the script in the installation folder. In PowerShell, check status first. For portable use, change the folder to your extracted ZIP.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\install-predatorsense-button.ps1
+Set-Location "$env:LOCALAPPDATA\Programs\RimePilot"
+.\PredatorKey.ps1 -Action Status
+.\PredatorKey.ps1 -Action Enable -WhatIf
 ```
 
-You should see:
-
-```
-program:   C:\Program Files\RimePilot\RimePilot.exe
-task:      'RimePilot (button)' -> C:\Program Files\RimePilot\RimePilot.exe --toggle
-shortcut:  C:\Users\<you>\AppData\Local\RustyPredator\PredatorSense button.lnk
-app key:   Launch App 1 -> shortcut
-remap:     E0 75 -> E0 6B (1 entry in Scancode Map)
-
-Done. Restart Windows to activate the key remap.
-```
-
-**Restart Windows.** Keyboard remaps are only read at startup. Then close RimePilot (tray
-icon > Exit) and press the PredatorSense button: the window should appear within a second.
-
-If `RimePilot.exe` isn't next to the `tools` folder, pass its path with
-`-Exe "D:\Apps\RimePilot.exe"`. Run the script again after updating the program, so the
-copy in `C:\Program Files\RimePilot` is updated too.
-
-### Limits
-
-- **An administrator window in front.** While an elevated window has focus (Task Manager, an
-  administrator terminal, …), Windows doesn't pass the key to Explorer, so a *closed* RimePilot can't be started. A *running* one still reacts. Starting the app at logon avoids this
-  entirely.
-- **Other models.** The scan code `E0 75` was measured on a Predator Triton 500 (PT515-51). If
-  your button sends something else, the remap does nothing. Developers can check with the
-  `capture_hotkeys` tool, see the [developer guide](developer-guide.md#research-tools).
-
-### Uninstall
+To opt in, use an administrator PowerShell **under the same account**, in that folder. Restart Windows after enabling.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\uninstall-predatorsense-button.ps1
+.\PredatorKey.ps1 -Action Enable
 ```
 
-This removes the remap (other remaps are kept), the shortcut and the task. It sets Launch App 1
-back to the Windows default if it still points to the RimePilot shortcut. Restart Windows to
-give the button its original scan code back.
+Before moving or uninstalling RimePilot, undo the optional remap from the same folder and restart again.
 
-### Troubleshooting
+```powershell
+.\PredatorKey.ps1 -Action Disable
+```
 
-- **Nothing happens when the app is closed.**
-  - Did you restart after installing? Check that the remap is there. In PowerShell, run
-    ```powershell
-    [BitConverter]::ToString((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layout').'Scancode Map')
-    ```
-    The output should contain `6B-E0-75-E0`.
-  - Check that the task works: run `schtasks /run /tn "RimePilot (button)"`. The app should
-    start.
-- **"This PC" opens instead.** The per-user Launch App 1 setting is missing. Run the install
-  script again, from the account you use.
-- **The window opens and closes at once.** This shouldn't happen: a running instance ignores the
-  duplicate signal it gets from one press. If it does, turn on the
-  [debug log](user-guide.md#debug-log), press the button, and include the log in an issue.
+If a binding has been changed by another utility, automatic removal stops. Review the changed configuration before proceeding. The MSI never runs this script. Only the PT515-51 profile is eligible. Real machine remapping and restart tests are pending.

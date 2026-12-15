@@ -1,0 +1,158 @@
+//! Local, opt-in rules. The hardware process never receives executable names.
+use std::{fs, path::Path, sync::mpsc, time::Duration};
+
+pub(super) type Rules = Vec<(String, String)>;
+
+fn valid(name: &str, mode: &str) -> bool {
+    name.len() <= 120
+        && name.trim() == name
+        && name.get(name.len().saturating_sub(4)..).is_some_and(|s| s.eq_ignore_ascii_case(".exe"))
+        && name.len() > 4
+        && !name.starts_with('.')
+        && !name.chars().any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c))
+        && matches!(mode, "balanced" | "eco")
+}
+
+pub(super) fn decode(raw: &str) -> Option<Rules> {
+    if raw.len() > 16384 {
+        return None;
+    }
+    let rules: Rules = serde_json::from_str(raw).ok()?;
+    if rules.len() > 32
+        || rules
+            .iter()
+            .enumerate()
+            .any(|(i, (n, m))| !valid(n, m) || rules[..i].iter().any(|(other, _)| n.eq_ignore_ascii_case(other)))
+    {
+        return None;
+    }
+    Some(rules)
+}
+
+pub(super) fn load(path: &Path) -> Option<Rules> {
+    if !path.try_exists().ok()? {
+        return Some(vec![]);
+    }
+    if fs::metadata(path).ok()?.len() > 16384 {
+        return None;
+    }
+    decode(&fs::read_to_string(path).ok()?)
+}
+
+pub(super) fn save(path: &Path, rules: &Rules) -> Option<()> {
+    let raw = serde_json::to_string(rules).ok()?;
+    decode(&raw)?;
+    fs::create_dir_all(path.parent()?).ok()?;
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&tmp, raw).ok()?;
+    fs::rename(tmp, path).ok()
+}
+
+#[derive(Default)]
+struct Match {
+    current: Option<usize>,
+    last: Option<Option<usize>>,
+}
+impl Match {
+    fn observe(&mut self, found: Option<usize>) -> Option<usize> {
+        if self.last == Some(found) {
+            self.current = found;
+        }
+        self.last = Some(found);
+        self.current
+    }
+}
+
+// An exact foreground match already has the highest priority. Only take
+// another process snapshot on focus change, access failure or an uncertain match.
+fn detect(names: &[String], current: Option<usize>) -> windows::core::Result<Option<usize>> {
+    if let Some(name) = current.and_then(|i| names.get(i)) {
+        if crate::play::in_foreground(name) {
+            return Ok(current);
+        }
+    }
+    rusty_predator::conflicts::running_game(names, current)
+}
+
+// Dropping the sender stops the worker immediately between snapshots.
+pub(super) fn watch(rules: &Rules, post: impl Fn(i32) -> bool + Send + 'static) -> Option<mpsc::Sender<()>> {
+    let names: Vec<_> = rules.iter().map(|(n, _)| n.clone()).collect();
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("game-watch".into())
+        .spawn(move || {
+            let mut tracker = Match::default();
+            loop {
+                let code = match detect(&names, tracker.current) {
+                    Ok(found) => tracker.observe(found).map_or(-1, |i| i as i32),
+                    Err(_) => {
+                        tracker = Match::default();
+                        -2
+                    }
+                };
+                if !post(code)
+                    || !matches!(rx.recv_timeout(Duration::from_secs(3)), Err(mpsc::RecvTimeoutError::Timeout))
+                {
+                    break;
+                }
+            }
+        })
+        .ok()?;
+    Some(tx)
+}
+
+#[test]
+fn rules_require_exact_filenames_and_safe_profiles() {
+    for s in [
+        r#"[["a.exe","turbo"]]"#,
+        r#"[["a.exe","eco"],["A.EXE","balanced"]]"#,
+        r#"[["*.exe","eco"]]"#,
+        r#"[["x/a.exe","eco"]]"#,
+        r#"[[".exe","balanced"]]"#,
+        "{}",
+        "null",
+    ] {
+        assert!(decode(s).is_none());
+    }
+    assert!(decode(r#"[["Game X.EXE","balanced"],["بازی.exe","eco"]]"#).is_some());
+    let too_many: Rules = (0..33).map(|i| (format!("game{i}.exe"), "eco".into())).collect();
+    assert!(decode(&serde_json::to_string(&too_many).unwrap()).is_none());
+}
+#[test]
+fn transient_launch_exit_and_focus_are_debounced() {
+    let mut m = Match::default();
+    assert_eq!(
+        [1, 1, 2, 1, 2, 2, 0, 0].map(|i| m.observe((i != 0).then_some(i))),
+        [None, Some(1), Some(1), Some(1), Some(1), Some(2), Some(2), None]
+    );
+}
+#[test]
+fn snapshot_matches_current_process_by_basename() {
+    let exe = std::env::current_exe().unwrap();
+    let name = exe.file_name().unwrap().to_str().unwrap().to_ascii_uppercase();
+    assert_eq!(rusty_predator::conflicts::running_game(&[format!("x{name}"), name], None).unwrap(), Some(1));
+}
+
+#[test]
+fn disk_roundtrip_keeps_the_last_valid_rules() {
+    let path = std::env::temp_dir().join(format!("rimepilot-rules-{}.json", std::process::id()));
+    assert!(!path.exists());
+    let rules = vec![("Demo.exe".to_string(), "balanced".to_string())];
+    save(&path, &rules).unwrap();
+    assert_eq!(load(&path).unwrap(), rules);
+    assert!(save(&path, &vec![("Demo.exe".to_string(), "turbo".to_string())]).is_none());
+    assert_eq!(load(&path).unwrap(), rules);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn worker_detects_the_test_program_after_two_snapshots() {
+    let path = std::env::current_exe().unwrap();
+    let exe = path.file_name().unwrap().to_str().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let watch = watch(&vec![(exe.into(), "balanced".into())], move |id| tx.send(id).is_ok()).unwrap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), -1);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 0);
+    drop(watch);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Err(mpsc::RecvTimeoutError::Disconnected));
+}

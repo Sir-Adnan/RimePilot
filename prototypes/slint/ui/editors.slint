@@ -1,0 +1,174 @@
+import { PlotStroke, Ink, Motion, Action, Label } from "components.slint";
+
+export struct Knot { temp: int, duty: int }
+export struct Curve { points: [Knot], path: string, text: string }
+export struct Hsv { h:float, s:float, v:float, valid:bool }
+export global Editors {
+    pure callback hue(color) -> Hsv;
+    pure callback hex(color) -> string;
+    pure callback decode(string) -> Hsv;
+    pure callback parse(string) -> Curve;
+    pure callback adjust(string, int, int, int) -> Curve;
+}
+
+export component FanPlot inherits Rectangle {
+    in property <string> initial;
+    in property <string> defaults;
+    in property <bool> fa;
+    in property <bool> locked;
+    in property <bool> busy;
+    callback apply(string);
+    private property <Curve> draft: Editors.parse(initial);
+    changed initial => { draft = Editors.parse(initial); }
+    private property <int> selected: 0;
+    private property <Knot> current: draft.points[min(selected, draft.points.length - 1)];
+    function change(i: int, t: int, d: int) {
+        if (!root.busy) {
+            root.selected = i;
+            root.draft = Editors.adjust(root.draft.text, i, t, d);
+        }
+    }
+    Rectangle {
+        background: @linear-gradient(160deg,Ink.panel.mix(Ink.gold,0.93),Ink.canvas 85%); border-radius: 12px; height: parent.height - 49px; y: 0;
+        plot := Rectangle {
+            x: 56px; y: 19px; width: parent.width - 82px; height: parent.height - 53px;
+            for i in 5: Rectangle {
+                height: 1phx; background: Ink.edge; y: parent.height * i / 4;
+                Label { width: 36px; height: 18px; x: -44px; text: (100 - i * 25) + "%"; horizontal-alignment: right; font-size: 11px; }
+            }
+            for t in [40,55,70,85,95]: Label {
+                x: (t - 40) * parent.width / 55 - self.width / 2; width: 42px; height: 19px;
+                y: parent.height + 7px; text: t + "°"; font-size: 11px; horizontal-alignment: center;
+            }
+            Path {
+                width: 100%; height: 100%; viewbox-width: 55; viewbox-height: 100; fit: fill;
+                commands: root.draft.path + " L55 100 Z";
+                fill: @linear-gradient(180deg, Ink.gold.with-alpha(0.28), Ink.gold.with-alpha(0.02));
+            }
+            if Motion.smooth: PlotStroke {
+                width: parent.width + 8px; height: parent.height + 8px;
+                settled: plot.width; plot-height: plot.height; maximum: 100; span: 55;
+                commands: root.draft.path; tone: Ink.gold;
+            }
+            if !Motion.smooth: Path {
+                width: 100%; height: 100%; viewbox-width: 55; viewbox-height: 100; fit: fill;
+                commands: root.draft.path; stroke: Ink.gold; stroke-width: 2px;
+            }
+            if root.draft.points.length > 0: Rectangle {
+                height: parent.height * root.current.duty / 100;
+                y: parent.height - self.height;
+                x: (root.current.temp - 40) * parent.width / 55 - self.width/2; width: 1phx;
+                background: @linear-gradient(180deg, Ink.gold.with-alpha(0.84), Ink.gold.with-alpha(0.12));
+            }
+            // Keep each grab and focus target alive when Rust replaces the points model.
+            for i in 8: Rectangle {
+                visible: i < root.draft.points.length;
+                private property <Knot> point: self.visible ? root.draft.points[i] : {temp: 40, duty: 0};
+                x: parent.width * (point.temp - 40) / 55 - self.width / 2;
+                y: parent.height * (100 - point.duty) / 100 - self.height / 2;
+                width: 24px; height: 24px; border-radius: 12px;
+                animate background {duration:Motion.fast;}
+                background: drag.has-hover || keys.has-focus || root.selected == i ? Ink.gold.with-alpha(0.24) : transparent;
+                Rectangle {
+                    width: 11px; height: 11px; border-radius: 6px;
+                    background: Ink.canvas; border-color: Ink.gold; border-width: 2.5px;
+                }
+                keys := FocusScope {
+                    enabled: parent.visible;
+                    accessible-role: slider;
+                    accessible-label: point.temp + "°C  " + point.duty + "%";
+                    changed has-focus => { if (self.has-focus) { root.selected = i; } }
+                    key-pressed(e) => {
+                        if (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                            root.change(i, point.temp, point.duty + (e.text == Key.UpArrow ? 1 : -1)); return accept;
+                        }
+                        if (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                            root.change(i, point.temp + (e.text == Key.RightArrow ? 1 : -1), point.duty); return accept;
+                        }
+                        return reject;
+                    }
+                }
+                drag := TouchArea {
+                    mouse-cursor: grab;
+                    changed has-hover => { if (self.has-hover) { root.selected = i; } }
+                    pointer-event(e) => { if (e.kind == PointerEventKind.down) { keys.focus(); root.selected = i; } }
+                    moved => {
+                        if (self.pressed) {
+                            root.change(i, round(40 + 55 * (parent.x + self.mouse-x) / plot.width),
+                                round(100 - 100 * (parent.y + self.mouse-y) / plot.height));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Label {
+        x: root.fa ? parent.width - self.width : 0px; y: parent.height - 38px; height: 30px;
+        text: root.current.temp + "°C    ·    " + root.current.duty + "%"; font-weight: 600; color: Ink.gold;
+    }
+    Action {
+        x: root.fa ? (root.locked ? 0px : 115px) : parent.width - self.width - (root.locked ? 0px : 115px);
+        y: parent.height - 39px; height: 32px; width: 96px; label: root.fa ? "پیش‌فرض" : "Defaults";
+        hit => { root.selected = 0; root.draft = Editors.parse(root.defaults); }
+    }
+    if !locked: Action {
+        x: root.fa ? 0px : parent.width - self.width; width: 110px; height: 32px; y: parent.height - 39px;
+        label: root.fa ? "ذخیرهٔ منحنی" : "Save curve"; filled: true; available: !root.busy && root.draft.text != root.initial;
+        hit => { root.apply(root.draft.text); }
+    }
+}
+
+export struct Lighting { palette: int, effect: int, brightness: int, reverse: bool, speed: int, shades: [color], rows: [int] }
+export component LightPreview inherits Rectangle {
+    in property <Lighting> lighting;
+    in property <bool> composing;
+    in property <color> draft;
+    in property <[color]> samples;
+    in property <int> zone: -1;
+    in property <bool> fa;
+    in property <bool> preview;
+    private property <float> phase;
+    private property <int> replay;
+    phase: replay;
+    animate phase { duration: Motion.smooth ? 2900ms - root.lighting.speed * 215ms : 0ms; easing: linear; }
+    height: 176px;
+    Rectangle {
+        background: #13151e; border-radius: 12px; height: 126px; y: 0;
+        Rectangle {
+            width: parent.width - 28px; height: 100px;
+            for r in 5: Rectangle {
+                y: r * 20px; height: 18px;
+                for k in 16: Rectangle {
+                    x: parent.width * k / 16; width: parent.width / 16 - 3px; border-radius: 4px;
+                    visible: r != 4 || k <= 4 || k > 9;
+                    private property <float> f: root.lighting.reverse ? 1 - k/15 : k/15;
+                    private property <int> effect: root.lighting.effect;
+                    private property <color> tone: effect == 3 || effect == 4 ?
+                        Colors.hsv(mod(28 + 360 * root.phase + (effect == 3 ? 216 * self.f : 0), 360), 0.65, 1)
+                        : root.zone == (effect == 0 ? floor(k/4) : 0) ? root.draft : root.preview ? root.samples[floor(k/4)] : root.lighting.shades[effect == 0 ? floor(k/4) : 0];
+                    animate tone { duration: Motion.smooth && effect == 0 ? 105ms : 0ms; easing: ease-out; }
+                    private property <float> pulse: effect == 1 || effect == 2 || effect == 5 ?
+                        0.32 + 0.68 * abs(cos(180deg * (root.phase * (effect == 2 ? 6 : 1) - (effect == 5 ? self.f : 0)))) : 1;
+                    opacity: 0.15 + self.pulse * root.lighting.brightness * 0.0085;
+                    border-color: self.tone.with-alpha(0.63); border-width: 1px;
+                    background: @linear-gradient(180deg, self.tone.with-alpha(0.06), self.tone.with-alpha(0.29));
+                    Rectangle { width: 20%; height: 2px; border-radius: 1px; background: parent.tone; }
+                }
+            }
+            Rectangle {
+                x: parent.width * 5/16; width: parent.width * 5/16 - 3px; height: 18px; y: 80px;
+                border-radius: 4px; border-width: 1px; border-color: Ink.dim.with-alpha(0.42);
+            }
+        }
+    }
+    Label {
+        x: root.fa ? 114px : 0px; width: parent.width - 114px;
+        horizontal-alignment: root.fa ? right : left; y: 134px; height: 32px;
+        text: root.composing ? (root.fa ? "پیش‌نویس پالت · برای ذخیره اعمال کنید" : "Palette draft · Apply to save") : root.preview ? (root.fa ? "نمونهٔ نمایشی · بدون تغییر دستگاه" : "Preview only · No hardware changes") :
+            (root.fa ? "پیش‌نمایش نورپردازی" : "Lighting preview");
+    }
+    if lighting.effect != 0 && Motion.smooth: Action {
+        y: 133px; height: 34px; width: 108px; primary: true; x: root.fa ? 0px : parent.width - self.width;
+        label: root.fa ? "پخش دوباره" : "Replay"; hit => { root.replay += 1; }
+    }
+}

@@ -1,0 +1,25 @@
+RimePilot for Windows x64
+https://github.com/Sir-Adnan/RimePilot
+
+Open RimePilot normally. On first launch choose English or فارسی. Ctrl+K
+finds commands. The native dashboard uses the Microsoft Visual C++ x64
+runtime and a graphics driver with OpenGL. Try --skia for Direct3D.
+
+Monitoring starts without administrator privileges. --inspect keeps the
+hardware controls locked. Only Acer PT515-51 has a control profile.
+Never run another fan controller at the same time. Close competing tools
+before approving a helper. Live firmware validation is still pending.
+
+On Acer PT515-51 open Settings and enable PredatorSense key, Close to tray
+and Start at sign-in to keep the button available. For an optional system
+remap after full exit, read the instructions and side effects first.
+https://github.com/Sir-Adnan/RimePilot/blob/main/docs/predatorsense-button.md
+No keyboard mapping is applied by the installer.
+
+Updates are manual in Settings. Exit using the tray before upgrading.
+Before uninstalling, disable Start at sign-in and undo any optional remap.
+https://github.com/Sir-Adnan/RimePilot/blob/main/docs/installation.md
+
+Source, license and support
+https://github.com/Sir-Adnan/RimePilot/issues
+Independent project. No affiliation with Acer or ASUS.

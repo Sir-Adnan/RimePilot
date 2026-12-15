@@ -35,7 +35,7 @@ function supportIntro() {
       ? t("Read-only probe", "بررسی فقط‌خواندنی")
       : level === "profile"
         ? t("Inspection mode", "حالت بررسی")
-        : t("Identification only", "فقط شناسایی");
+        : t("Windows monitoring", "پایش ویندوز");
   const copy = canEnable
     ? t(
         "Control opens in a separate Windows administrator process. It checks the fan layout and restores your saved settings. Close other fan tools first.",
@@ -71,31 +71,47 @@ function supportIntro() {
  ${canEnable ? `<button id="enable" class="confirm"${disabled(pending)}>${icon(pending ? "RefreshCw" : "Zap")}${pending ? t("Checking access…", "بررسی دسترسی…") : t("Enable hardware control", "فعال‌سازی کنترل سخت‌افزار")}</button>` : ""}
  ${reason ? `<div class="reason" role="alert" dir="auto">${esc(reason)}</div>` : ""}</div>${deviceArt()}</section>`;
 }
-function compatibility() {
-  const { vendor, model, family, series, bios, provider, readonly } = device;
+function featureList(extra = false) {
   const count = (v) => (Array.isArray(v) ? v.filter(Boolean).length : 0);
-  const matrix = [
+  const features = [
     ["Thermometer", t("Sensors", "حسگرها"), count(caps.sensors)],
     ["Fan", t("Fan groups", "گروه‌های فن"), count(caps.fans)],
     ["Keyboard", t("Lighting zones", "ناحیه‌های نور"), (caps.zones || 0).toString(2).split("1").length - 1],
     ["Gpu", t("GPU switch", "تغییر گرافیک"), caps.mux],
     ["Gauge", t("GPU overclock", "اورکلاک گرافیک"), caps.oc],
     ["Zap", "CoolBoost", caps.boost],
-  ]
-    .map(([glyph, title, value]) => {
-      const status = !caps.sensors
-        ? t("Unchecked", "بررسی نشده")
-        : !value
-          ? t("Not detected", "شناسایی نشد")
-          : typeof value === "number"
-            ? num(value)
-            : t("Detected", "شناسایی شد");
-      return row(
-        `<span class="rp-row">${icon(glyph)}${title}</span>`,
-        `<span class="support-value" data-found="${!!value}">${status}</span>`,
-      );
-    })
-    .join("");
+    ["Keyboard", t("Lighting effects", "جلوه‌های نور"), caps.effects],
+    ["Keyboard", t("Backlight timeout", "زمان نور صفحه‌کلید"), caps.timeout],
+    ["Sun", t("LCD overdrive", "اوردرایو نمایشگر"), caps.lcd],
+    ["Monitor", t("Boot animation", "انیمیشن شروع"), caps.boot],
+    ["PlugZap", t("USB charging", "شارژ USB"), caps.usb],
+    ["Keyboard", t("Windows key lock", "قفل کلید ویندوز"), caps.win],
+    ["Zap", t("Turbo button", "دکمهٔ توربو"), caps.watch],
+    ["Sun", t("Turbo LED", "چراغ توربو"), caps.led],
+  ];
+  const rows = (items) =>
+    items
+      .map(([glyph, title, value]) => {
+        const status =
+          !caps.sensors || value == null
+            ? device.level === "identity"
+              ? t("No adapter", "بدون رابط سخت‌افزار")
+              : t("Unchecked", "بررسی نشده")
+            : !value
+              ? t("Not detected", "شناسایی نشد")
+              : typeof value === "number"
+                ? num(value)
+                : t("Detected", "شناسایی شد");
+        return row(
+          `<span class="rp-row">${icon(glyph)}${title}</span>`,
+          `<span class="support-value" data-found="${!!value}">${status}</span>`,
+        );
+      })
+      .join("");
+  return rows(extra ? features.slice(6) : features.slice(0, 6));
+}
+function compatibility() {
+  const { vendor, model, family, series, bios, provider, readonly } = device;
   const details = block(`<div class="rp-heading">${t("Device details", "اطلاعات دستگاه")}</div>
  ${[
    [t("Manufacturer", "سازنده"), vendor],
@@ -115,8 +131,12 @@ function compatibility() {
    .map(([k, v]) => row(k, `<bdi>${esc(v) || "—"}</bdi>`))
    .join("")}`);
   return (
-    (readonly ? supportIntro() : "") +
-    `<div class="support-grid">${details}${block(`<div class="rp-heading">${t("Feature detection", "شناسایی قابلیت‌ها")}</div>${matrix}`)}</div>
+    (readonly
+      ? supportIntro() +
+        `<section class="monitoring"><div class="rp-row spread"><div class="rp-heading rp-row">${icon("Activity")}${t("Monitoring", "پایش سیستم")}</div><span class="fine">${t("Read only · every 2 s", "فقط خواندنی · هر ۲ ثانیه")}</span></div>${usagePanel()}<div id="sensor-panel" role="status" aria-live="off">${sensorPanel()}</div></section>`
+      : "") +
+    `<div class="support-grid">${details}${block(`<div class="rp-heading">${t("Feature detection", "شناسایی قابلیت‌ها")}</div><div id="feature-list">${featureList()}</div>`)}</div>
+ <details class="block low"><summary>${t("More hardware features", "سایر قابلیت‌های سخت‌افزار")}</summary><div class="extra-features">${featureList(true)}</div></details>
  <div class="block low"><details><summary>${t("Local compatibility report", "گزارش محلی سازگاری")}</summary>
  <p class="fine">${t("Review the model and BIOS fields before sharing. Nothing is uploaded automatically.", "قبل از اشتراک‌گذاری مدل و نسخهٔ بایوس را بررسی کنید. چیزی به‌صورت خودکار ارسال نمی‌شود.")}</p>
  <textarea aria-label="JSON" dir="ltr" readonly rows="8">${esc(compatibilityReport())}</textarea>

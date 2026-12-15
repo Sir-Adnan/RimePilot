@@ -9,7 +9,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use windows::core::{w, Owned, PCWSTR};
-use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, HANDLE};
 use windows::Win32::Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW};
 use windows::Win32::Security::{
     CreateRestrictedToken, CreateWellKnownSid, GetTokenInformation, ImpersonateLoggedOnUser, RevertToSelf,
@@ -19,7 +19,7 @@ use windows::Win32::Security::{
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_DWORD,
-    REG_OPTION_VOLATILE, RRF_RT_REG_DWORD,
+    REG_OPTION_NON_VOLATILE, REG_OPTION_VOLATILE, RRF_RT_REG_DWORD,
 };
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -107,12 +107,21 @@ pub fn hidden_command(exe_name: &str) -> Command {
 /// (on AC, battery percent if known), for `PowerGate::update`.
 #[must_use]
 pub fn power_status() -> (bool, Option<u8>) {
+    let (ac, percent) = reported_power();
+    (ac == Some(true), percent)
+}
+
+/// Preserve unknown AC status for the dashboard.
+pub(crate) fn reported_power() -> (Option<bool>, Option<u8>) {
     let mut ps = SYSTEM_POWER_STATUS::default();
     if unsafe { GetSystemPowerStatus(&raw mut ps) }.is_err() {
-        return (true, None);
+        return (None, None);
     }
-    // ACLineStatus 255 = unknown: assume AC so a desktop-like setup is not locked out.
-    let on_ac = ps.ACLineStatus != 0;
+    let on_ac = match ps.ACLineStatus {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
     let known = ps.BatteryLifePercent <= 100 && ps.BatteryFlag & BATTERY_FLAG_NONE == 0;
     (on_ac, known.then_some(ps.BatteryLifePercent))
 }
@@ -150,6 +159,10 @@ pub fn remember_pending_gpu_mode(mode: u8) -> windows::core::Result<()> {
 
 /// Write a DWORD, creating `subkey` as a volatile key if it doesn't exist.
 fn write_volatile_dword(root: HKEY, subkey: PCWSTR, name: PCWSTR, v: u32) -> windows::core::Result<()> {
+    write_dword(root, subkey, name, v, true)
+}
+
+fn write_dword(root: HKEY, subkey: PCWSTR, name: PCWSTR, v: u32, volatile: bool) -> windows::core::Result<()> {
     let mut key = HKEY::default();
     unsafe {
         let r = RegCreateKeyExW(
@@ -157,7 +170,7 @@ fn write_volatile_dword(root: HKEY, subkey: PCWSTR, name: PCWSTR, v: u32) -> win
             subkey,
             None,
             PCWSTR::null(),
-            REG_OPTION_VOLATILE,
+            if volatile { REG_OPTION_VOLATILE } else { REG_OPTION_NON_VOLATILE },
             KEY_SET_VALUE,
             None,
             &raw mut key,
@@ -167,6 +180,42 @@ fn write_volatile_dword(root: HKEY, subkey: PCWSTR, name: PCWSTR, v: u32) -> win
         let r = RegSetValueExW(key, name, None, REG_DWORD, Some(&v.to_le_bytes()));
         let _ = RegCloseKey(key);
         r.ok()
+    }
+}
+
+// Independent of the volatile MUX key. Only the writable helper changes this value.
+const RECOVERY_KEY: PCWSTR = w!("SOFTWARE\\RimePilot\\Recovery");
+const RECOVERY_NAME: PCWSTR = w!("PT515-51.v1");
+
+pub(crate) fn save_recovery(value: u32) -> std::io::Result<()> {
+    Ok(write_dword(HKEY_LOCAL_MACHINE, RECOVERY_KEY, RECOVERY_NAME, value, false)?)
+}
+
+pub(crate) fn load_recovery() -> std::io::Result<u32> {
+    load_marker(HKEY_LOCAL_MACHINE, RECOVERY_KEY, RECOVERY_NAME)
+}
+
+// NVIDIA clock limits do not survive a reboot. Keep their marker volatile too.
+const CLOCK_CAP: PCWSTR = w!("RimePilotEcoClock");
+pub(crate) fn mark_clock_cap(active: bool) -> std::io::Result<()> {
+    Ok(write_volatile_dword(HKEY_LOCAL_MACHINE, PENDING_GPU_MODE_KEY, CLOCK_CAP, u32::from(active))?)
+}
+
+pub(crate) fn clock_cap_pending() -> std::io::Result<bool> {
+    Ok(load_marker(HKEY_LOCAL_MACHINE, PENDING_GPU_MODE_KEY, CLOCK_CAP)? != 0)
+}
+
+fn load_marker(root: HKEY, key: PCWSTR, name: PCWSTR) -> std::io::Result<u32> {
+    let mut value = 0u32;
+    let mut size = size_u32::<u32>();
+    let result = unsafe {
+        RegGetValueW(root, key, name, RRF_RT_REG_DWORD, None, Some((&raw mut value).cast()), Some(&raw mut size))
+    };
+    match result {
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(0),
+        ERROR_SUCCESS if size == size_u32::<u32>() => Ok(value),
+        ERROR_SUCCESS => Err(std::io::ErrorKind::InvalidData.into()),
+        other => Err(windows::core::Error::from_hresult(other.to_hresult()).into()),
     }
 }
 
@@ -243,6 +292,21 @@ mod tests {
         assert_eq!(read_dword(HKEY_CURRENT_USER, subkey, w!("Missing")), None);
         assert_eq!(unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, subkey) }, ERROR_SUCCESS);
         assert_eq!(read_dword(HKEY_CURRENT_USER, subkey, name), None);
+    }
+
+    #[test]
+    fn recovery_marker_round_trip_in_an_isolated_user_key() {
+        use windows::core::HSTRING;
+        use windows::Win32::System::Registry::{RegDeleteKeyW, HKEY_CURRENT_USER};
+        let path = HSTRING::from(format!("Software\\RimePilotRecoveryTest{}", std::process::id()));
+        let key = PCWSTR(path.as_ptr());
+        let read = || load_marker(HKEY_CURRENT_USER, key, RECOVERY_NAME).unwrap();
+        assert_eq!(read(), 0);
+        for mask in [1, 3, 7, 15, 0] {
+            write_dword(HKEY_CURRENT_USER, key, RECOVERY_NAME, mask, false).unwrap();
+            assert_eq!(read(), mask);
+        }
+        assert_eq!(unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, key) }, ERROR_SUCCESS);
     }
 
     #[test]

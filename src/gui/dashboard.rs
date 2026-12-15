@@ -1,16 +1,14 @@
 //! The dashboard can request controller operations, never raw firmware or OS commands.
-use super::{scale_px, settings, App, GpuMode, IsIconic, IsWindowVisible, Rgb};
+use super::{settings, App, GpuMode, IsIconic, IsWindowVisible, Rgb};
 #[cfg(test)]
 use crate::device::acer::{apply, capabilities, state};
 
 use serde_json::{json, Value};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
-};
 
 fn valid_preferences(p: &Value) -> bool {
     matches!(p["lang"].as_str(), Some("fa" | "en"))
         && matches!(p["theme"].as_str(), Some("ice" | "forest" | "ember" | "violet" | "snow" | "carbon"))
+        && ["closeTray", "minimizeTray", "rememberSize"].iter().all(|key| p.get(*key).is_none_or(Value::is_boolean))
         && p["motion"].is_boolean()
         && p["dynamic"].is_boolean()
         && p["accent"].as_str().is_some_and(|hex| hex.starts_with('#'))
@@ -41,7 +39,7 @@ pub(super) fn save_preferences(p: &Value) -> bool {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = path.with_extension("json.tmp");
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
         std::fs::write(&tmp, p.to_string())?;
         std::fs::rename(tmp, path)
     })()
@@ -57,34 +55,18 @@ impl App {
     pub(super) unsafe fn sync_ui(&self) {
         self.send_ui(&json!({"state":self.ctl.state}));
     }
-    pub(super) unsafe fn mini(&mut self, enable: bool) {
-        let Some(view) = self.view.as_mut() else { return };
-        if view.mini == enable {
-            return;
-        }
-        let mut rc = view.previous;
-        if enable {
-            if GetWindowRect(self.hwnd, &raw mut rc).is_err() {
-                return;
-            }
-            view.previous = rc;
-            rc.right = rc.left + scale_px(410, self.scale);
-            rc.bottom = rc.top + scale_px(266, self.scale);
-        }
-        let z = if enable { HWND_TOPMOST } else { HWND_NOTOPMOST };
-        view.mini = enable;
-        self.send_ui(&json!({"mini":enable}));
-        let _ =
-            SetWindowPos(self.hwnd, Some(z), rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
-    }
-
     pub(super) unsafe fn command(&mut self) {
         let Some(view) = self.view.as_mut() else { return };
         let Ok(request) = view.inbox.try_recv() else { return };
         let Some(key) = request[0].as_str() else { return };
         let v = &request[1];
-        if key == "ready" {
+        if key == "ready" && !view.ready {
+            self.install_caption();
+            let Some(view) = self.view.as_mut() else {
+                return;
+            };
             view.ready = true;
+            self.sync_caption();
             self.present(None);
             return;
         }
@@ -95,10 +77,27 @@ impl App {
             "prefs" => {
                 if save_preferences(v) {
                     self.prefs = v.clone();
+                    self.tray(super::NIM_MODIFY, None);
                 } else {
                     self.send_ui(&json!({"error":"save"}));
                 }
             }
+            "frameColor" if view.custom_frame => {
+                if let Some(color) = v.as_str().and_then(Rgb::parse_hex) {
+                    self.frame_color(color);
+                }
+            }
+            "tray" => self.hide(),
+            "minimize" | "maximize" | "close" => self.caption_action(key),
+            "resetWindow" if view.saved.is_none() => self.reset_window(),
+            "exit" => {
+                let _ = super::DestroyWindow(self.hwnd);
+            }
+            "retrySensors" if self.can_monitor() => {
+                self.monitor.reset();
+                self.refresh_sensors();
+            }
+            _ if self.access == super::Access::Inspection => {}
             "enable" if v == true => self.enable(),
             _ if !self.ctl.live() => {}
             "mini" => self.mini(v == true),
@@ -134,6 +133,10 @@ mod tests {
         assert!(apply(&mut c, "zone", &json!([1, "#ffffff"])).is_err());
         let mut p = json!({"lang":"fa","theme":"ice","accent":"#77ccff","motion":true,"dynamic":true,"games":[{"name":"بازی","mode":"eco"}]});
         assert!(valid_preferences(&p));
+        p["minimizeTray"] = json!("wrong");
+        assert!(!valid_preferences(&p));
+        p["minimizeTray"] = json!(true);
+        assert!(valid_preferences(&p));
         p["games"][0]["mode"] = json!("unknown");
         assert!(!valid_preferences(&p));
         assert_eq!(c.hw.sets().len(), 0);
@@ -152,7 +155,7 @@ mod tests {
         let c = sample();
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
-            let (hwnd, _) = create_main_window(HICON::default(), HICON::default()).unwrap();
+            let (hwnd, _) = create_main_window(HICON::default(), HICON::default(), super::super::CLASS).unwrap();
             let mut view = View::create(hwnd).unwrap();
             let mut msg = MSG::default();
             SetTimer(Some(hwnd), 123, 12000, None);

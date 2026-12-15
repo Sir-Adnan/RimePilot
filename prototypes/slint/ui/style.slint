@@ -1,0 +1,35 @@
+export struct Look {
+    base: int, custom: bool, accent: color, second: color, face: int, compact: bool, valid: bool
+}
+export struct Deck { order: int, flip: bool, hide: bool, history: bool }
+
+export struct Shelf { one: Look, two: Look, three: Look, mica: bool }
+
+export global Studio {
+    in-out property <Shelf> saved;
+    in-out property <Shelf> collection;
+    out property <bool> mica: sheet>0 ? collection.mica : saved.mica;
+    in property <bool> material-active;
+    in property <bool> material-failed;
+    in-out property <int> sheet;
+    in-out property <Look> look;
+    in-out property <Deck> deck;
+    in-out property <Look> draft;
+    in-out property <Deck> layout;
+    in-out property <bool> failed;
+    out property <Look> current: sheet > 0 ? draft : look;
+    pure callback parse(string) -> Look;
+    pure callback code(Look) -> string;
+    pure callback readable(color,bool) -> color;
+    pure callback position(int,int,bool) -> int;
+    pure callback item(int,int) -> int;
+    pure callback exchange(int,int,int) -> int;
+    callback save();
+    public function open(tab:int) {
+        collection = saved;
+        draft = look;
+        layout = deck;
+        failed = false;
+        sheet = tab;
+    }
+}

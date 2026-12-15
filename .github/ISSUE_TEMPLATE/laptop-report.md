@@ -12,7 +12,7 @@ labels: laptop-support
 **Windows version:**
 
 **Compatibility report**
-Run `RimePilot.exe --inspect` normally. Copy the local JSON report, review it and remove any personal identifiers. Do not attach serial numbers.
+In Slint choose **System → Review report → Copy report**, or run `RimePilot.exe --inspect` normally. Copy the local JSON report, review it and remove any personal identifiers. Do not attach serial numbers.
 
 **What works / what doesn't**
 - Monitoring (temperatures, fan RPM, duty %):

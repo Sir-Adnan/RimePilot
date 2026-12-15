@@ -1,4 +1,64 @@
-# RimePilot 0.3.0-alpha.1
+# RimePilot
+
+## 0.3.1 · 2026-12-14
+
+- Shipped the native Windows dashboard as a per-user MSI and portable x64 ZIP. Both packages include licensing notices and version information.
+- Added manual stable release checks and SHA-256 verified MSI downloads in Settings. Install explicitly after exiting the tray.
+- Added a persistent PredatorSense key switch for Acer PT515-51 and an optional reversible cold-launch remap.
+- Packages are unsigned. Live firmware, physical key, game, sleep and battery tests remain pending.
+
+- Added local bilingual command search with Ctrl+K and a larger live chart with scroll zoom, floating sample details, minima, P95 and sample counts.
+- Linked each Smooth rotor to its own reported speed, added a moving reflection, click feedback and confirmation receipts.
+- Cached settled dashboard surfaces at display scale and adjusted chart transition time to the distance traveled. A fully covering game defers sensor labels. A confirmed game in the foreground avoids redundant process snapshots.
+
+- Moved the native ribbon animation to an on-demand OpenGL pass with a CPU fallback. The motion test can verify the active path and compare both on the same display.
+- Refined pointer highlights, layered rotor lighting, startup and palette transitions. Added display-resolution chart strokes, a curve guide, a game rule counter and bilingual theme samples.
+
+- Fixed the native minimize button and tested restore from normal and maximized windows.
+- Reworked Smooth with pointer-following light and shadow, antialiased ribbons and animated in-app profile feedback. Quick panel follows dashboard preferences and has a pin toggle.
+- Reduced rendering behind matched game windows and skipped text formatting for hidden HUDs. Added a pointer timing test and simulated game coverage measurements.
+- Added optional PT515-51 button support in the native tray with `--predator-key`.
+
+- Added the bilingual [Quick panel](prototypes/slint/README.md#quick-panel-and-window-settings), dashboard placement restore, optional sign-in to tray and single-instance launch routing.
+- Shared live fan duty geometry, skipped hidden plots in panel mode and added repeatable rendering and window tests.
+
+- Added bilingual Quick start, optional Windows Mica, three local theme slots and a [PT515-51 cooling diagram](docs/device-support.md#fan-layout).
+- Reduced dashboard redraw work, merged flat chart segments while preserving samples and added a [Smooth rendering check](prototypes/slint/test-motion.ps1).
+
+- Added the winged R, vector wordmark, Gaming typography with embedded Ario and Chakra Petch fonts, and motion-aware highlights on native cards, tabs and controls. Existing type selections are preserved.
+
+- Updated Slint navigation, paired thermal cards, motion and brand mark with a nine-size embedded Windows icon.
+- [Dashboard customization and Theme Studio](prototypes/slint/README.md#personalize-the-dashboard) add card swaps, battery visibility, a starting chart view, two editable accents, fonts, density and portable theme codes.
+- The renderer continues sampling while the dashboard is covered and catches up on the chart when the dialog closes.
+
+- Native [gaming overlay](docs/gaming.md#gaming-overlay) with two sizes, four corners, optional frame capture, foreground session analysis and a 60-sample CSV export.
+- RGB Studio adds four static palettes, gradients, reverse and fill tools. A single validated request applies supported zones with best-effort rollback.
+
+- Slint [game detection](docs/gaming.md) with local rules, Preview, temporary power-aware Eco and Balanced profiles, manual override, JSON exchange and optional global shortcuts.
+- Smart Cooling follows rapid temperature rises on the existing curves. Switching between curves preserves sensor fallback.
+- Updated chart motion and profile artwork, a plug indicator with Windows charging status and a bilingual keyboard color picker with live preview, swatches and hex entry.
+
+- Slint explains normal startup and administrator approval in English and Persian. Control, sensor access, release and graphics switching use in-app confirmation. The broker checks for a connected client after verification and bounds reply waits.
+- Eight exact [model IDs](docs/device-support.md), model-scoped [settings migration](docs/settings-file.md), read-only ASUS inventory and a native compatibility report. PT515-51 remains the only control profile.
+- Slint System shows per-feature status and aggregate battery health when both capacities are available.
+
+- [Safe Recovery](docs/safe-recovery.md) records outstanding work before profile changes and checks every fan slot on handoff. Pending recovery gets its own approved connection. Slint adds **End control** and bilingual outcomes.
+- The broker rechecks capabilities on resume and rebuilds curve targets from fresh samples. Curves require two good readings after a sensor outage. Unknown AC status blocks overclocking.
+- Active Turbo set by the app is released on exit. Manual fan modes persist. Eco records its power plan before activation and tracks its own GPU cap.
+
+- Slint starts a fresh CPU interval and clears stale temperatures and chart pins on resume.
+- [Native validation](docs/performance-validation.md) now measures open, minimized and tray usage, private memory trends and repeated renderer lifetimes. Separate scenarios cover a running game, battery and manual sleep.
+- [Native Slint preview](prototypes/slint/README.md) with six bilingual pages, interactive fan curves, keyboard preview, seven palettes and optional close or minimize to tray. The original build still uses WebView2.
+- Slint reuses Rust device detection, read-only monitoring, utility checks and the separate hardware helper. Hiding to the tray unloads the renderer in monitoring mode and ends sensor-only access. Pending approval and active control keep the client resident.
+- The native dashboard now shows both fan groups, CPU and GPU temperatures, interactive load charts and a combined temperature history. Read sensors requests a dedicated read-only session on a verified laptop when standard access fails.
+- Auto returns both fan groups to firmware in a single controller update. The native overview also exposes Eco, Balanced and Turbo, subject to capability and power checks.
+- Smooth is the default. Standard shortens transitions and Lite disables motion. The tray remembers language, motion, palette, window behavior and chart range across launches.
+- Standard-user CPU, RAM and power monitoring, with optional validated read-only Acer telemetry.
+- Interactive graphs, battery gauge and detailed feature detection in English and Persian.
+- Integrated window controls on recent WebView2 runtimes, tray preferences, resize and restore.
+- Local checks for competing software and a resource measurement script.
+
+## 0.3.0-alpha.1
 
 - Normal user dashboard and startup tasks, UAC on demand for the separate hardware session.
 - Family detection across laptop brands, capability matrix and local report with BIOS version.

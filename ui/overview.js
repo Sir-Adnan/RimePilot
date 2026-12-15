@@ -101,52 +101,46 @@ function overview() {
  <div class="rp-row spread sectionline"><div class="rp-row"><span class="rp-heading">${t("Thermals", "وضعیت دما")}</span>
  ${caps.sensors[2] ? `<span class="fine">${t("System", "سیستم")} <span data-temp="2"></span></span>` : ""}</div>
  ${caps.fans.some(Boolean) ? `<button class="go" data-page="cooling">${t("Fan controls", "کنترل فن‌ها")}${icon("ArrowRight")}</button>` : ""}</div>
- <div class="pair">${panels}</div><div class="rp-row spread low fine">
- <button class="go" id="history">${icon("Activity")}${t("Temperature history", "تاریخچهٔ دما")}${icon("ChevronDown")}</button>
- ${caps.sensors[5] ? `<span>${t("Fan 3", "فن سوم")} &nbsp; <span dir="ltr" data-rpm="2"></span></span>` : ""}</div>
- <div id="chart" class="block low" hidden><div class="rp-row spread fine"><div dir="ltr">CPU <span class="cpu-line">━━</span> &nbsp; GPU <span class="gpu-line">┅┅</span></div>${t("Last 5 min · °C", "۵ دقیقهٔ اخیر · سانتی‌گراد")}</div><canvas id="history-chart" role="img" aria-label="${t("Temperature history", "تاریخچهٔ دما")}"></canvas></div>`;
+ <div class="pair">${panels}</div>${historyPanel(true)}<div class="low">${usagePanel()}</div>`;
+}
+function historyPanel(showFan) {
+  return `<div class="rp-row spread low fine">
+ <button class="go" id="history" aria-controls="chart" aria-expanded="false">${icon("Activity")}${t("Temperature history", "تاریخچهٔ دما")}${icon("ChevronDown")}</button>
+ ${showFan && caps.sensors[5] ? `<span>${t("Fan 3", "فن سوم")} &nbsp; <span dir="ltr" data-rpm="2"></span></span>` : ""}</div>
+ <div id="chart" class="block low" hidden><div class="rp-row spread fine"><div dir="ltr">CPU <span class="cpu-line">━━</span> &nbsp; GPU <span class="gpu-line">┅┅</span></div><div class="span-picker">${[60000, 300000].map((ms) => `<button data-span="${ms}" aria-pressed="${ms === thermalSpan}">${ms === 60000 ? t("1 min", "۱ دقیقه") : t("5 min", "۵ دقیقه")}</button>`).join("")}</div></div>${graph("history-chart", t("Temperature history", "تاریخچهٔ دما"))}<div class="fine chart-hint">${t("Hover to inspect · Click to pin · Esc to clear", "برای جزئیات نشانگر را حرکت دهید · کلیک برای ثابت کردن · Esc برای لغو")}</div><div id="stats"></div></div>`;
 }
 function quickPanel() {
   return `<div class="rp-row spread quick" dir="ltr">${["CPU", "GPU"].map((name, i) => `<div>${name} <b data-temp="${i}"></b><div class="fine" data-rpm="${i}"></div></div>`).join("")}</div>${modePicker()}`;
 }
-function plotHistory() {
-  if (!q("#chart") || q("#chart").hidden) return;
-  const p = paint(q("#history-chart"));
-  if (!p) return;
-  const [c, w, h] = p,
-    now = Date.now(),
-    sx = (time) => 32 + (w - 40) * (1 - (now - time) / 300000),
-    sy = (y) => h - 20 - ((h - 30) * y) / 125;
-  c.font = "12px Segoe UI";
-  c.fillStyle = getComputedStyle(q(".fine")).color;
-  for (const temp of [0, 40, 80, 120]) {
-    const y = sy(temp);
-    c.fillText(temp, 0, y + 3);
-    c.fillRect(30, y, w - 32, 0.35);
-  }
-  for (let j = 0; j < 5; j++) c.fillText(`−${5 - j}m`, sx(now - 300000 + 60000 * j), h - 2);
-  for (const i of [0, 1]) {
-    c.strokeStyle = getComputedStyle(q(i ? ".gpu-line" : ".cpu-line")).color;
-    c.setLineDash(i ? [5, 3] : []);
-    c.lineWidth = 2;
-    c.beginPath();
-    let prev = 0;
-    for (const [time, ...values] of historyData) {
-      if (values[i] == null || time < now - 300000) continue;
-      if (time - prev > 4500) c.moveTo(sx(time), sy(values[i]));
-      else c.lineTo(sx(time), sy(values[i]));
-      prev = time;
-    }
-    c.stroke();
-    c.setLineDash([]);
-    const last = historyData.at(-1);
-    if (last?.[i + 1] != null && now - last[0] < 4500) {
-      c.beginPath();
-      c.arc(sx(last[0]), sy(last[i + 1]), 3, 0, tau);
-      c.fillStyle = c.strokeStyle;
-      c.fill();
-    }
-  }
+// A paused or missing sensor contributes no samples to the five-minute summary.
+function temperatureStats(records, channel, now, span = 300000) {
+  const values = records
+    .filter(([time]) => time >= now - span && time <= now)
+    .map((row) => row[channel + 1])
+    .filter(Number.isFinite);
+  if (!values.length) return [null, null, null];
+  return [
+    Math.min(...values),
+    Math.round(values.reduce((sum, n) => sum + n, 0) / values.length),
+    Math.max(...values),
+  ];
+}
+
+function summarizeHistory(now) {
+  const labels = [t("Low", "کمینه"), t("Average", "میانگین"), t("Peak", "بیشینه")];
+  q("#stats").innerHTML = ["CPU", "GPU"]
+    .map(
+      (name, i) =>
+        `<div><strong class="${i ? "gpu" : "cpu"}-line">${name}</strong>${temperatureStats(
+          historyData,
+          i,
+          now,
+          thermalSpan,
+        )
+          .map((v, index) => `<span>${labels[index]} <b>${num(v, "°")}</b></span>`)
+          .join("")}</div>`,
+    )
+    .join("");
 }
 function updateReadings() {
   const { samples, duty, battery, ac, allowed } = telemetry;
@@ -173,10 +167,13 @@ function updateReadings() {
       "توربو به برق و شارژ کافی نیاز دارد. با رسیدن شارژ به ۴۰٪ دوباره فعال می‌شود.",
     );
   });
-  q("#power").innerHTML =
-    icon(ac ? "PlugZap" : "BatteryMedium") +
-    (ac ? t("AC power", "متصل به برق") : t("Battery", "باتری")) +
-    " " +
-    num(battery, "%");
+  updatePower(device.readonly ? resources.ac : ac, device.readonly ? resources.battery : battery);
   plotHistory();
+}
+function updatePower(ac, battery) {
+  const power = q("#power");
+  const key = [prefs.lang, ac, battery].join("/");
+  if (power.dataset.display === key) return;
+  power.dataset.display = key;
+  power.innerHTML = batterySymbol(battery, ac) + powerLabel(ac) + " " + num(battery, "%");
 }

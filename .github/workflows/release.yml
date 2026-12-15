@@ -1,37 +1,30 @@
-# Pushing a tag like v0.1.0 builds RimePilot.zip (the exe, the setup scripts, README and
-# LICENSE) and attaches it to a GitHub release for that tag.
-name: Release
-
+# Build candidates for review. Publishing uses the exact tested bytes and hashes.
+name: Package Windows
 on:
-  push:
-    tags: ["v*"]
-
+  workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  package:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Check the tag matches Cargo.toml
-        shell: pwsh
-        run: |
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME does not match version $version" }
-      - name: Test
-        run: cargo test
-      - name: Build
-        run: cargo build --release
-      - name: Package
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory dist/RimePilot | Out-Null
-          Copy-Item target/release/RimePilot.exe, README.md, LICENSE dist/RimePilot/
-          Copy-Item tools, docs, ui dist/RimePilot/ -Recurse
-          Compress-Archive -Path dist/RimePilot/* -DestinationPath RimePilot.zip
-      - uses: softprops/action-gh-release@v2
         with:
-          files: RimePilot.zip
-          generate_release_notes: true
+          components: clippy, rustfmt
+      - name: Test core
+        run: cargo test --locked --lib
+      - name: Build and verify native desktop
+        shell: pwsh
+        run: ./prototypes/slint/build.ps1 -Test -Lint
+      - name: Build per-user MSI and portable ZIP
+        shell: pwsh
+        run: |
+          ./packaging/build.ps1
+          ./packaging/test.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RimePilot-Windows-x64
+          path: dist/*
+          if-no-files-found: error

@@ -1,6 +1,6 @@
 [package]
 name = "rusty-predator"
-version = "0.3.0-alpha.1"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.88"
 description = "Bilingual Windows laptop dashboard with model-specific thermal controls and compatibility reports"
@@ -17,6 +17,11 @@ name = "RimePilot"
 path = "src/main.rs"
 # Tests live in the library.
 test = false
+required-features = ["desktop"]
+
+[features]
+default = ["desktop"]
+desktop = ["dep:webview2-com"]
 
 # The same groups as `cargo clippy -- -W clippy::perf -W clippy::pedantic -W clippy::style
 # -W clippy::complexity`, with no lint allowed crate-wide. The few intended lossy casts are in
@@ -28,7 +33,7 @@ complexity = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 
 [dependencies]
-webview2-com = "0.39"
+webview2-com = { version = "0.39", optional = true }
 serde_json = "1"
 
 [dependencies.windows]
@@ -36,11 +41,13 @@ version = "0.62"
 features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Pipes",
     "Win32_System_IO",
     "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_Ole",

@@ -172,7 +172,7 @@ pub fn init_security() {
 
 /// Connect to a WMI namespace as the current user, with call-level authentication and
 /// impersonation on the proxy.
-fn connect_ns(ns: &str) -> Result<IWbemServices> {
+pub(crate) fn connect_ns(ns: &str) -> Result<IWbemServices> {
     unsafe {
         let loc: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
         let svc =

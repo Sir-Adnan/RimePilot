@@ -1,6 +1,9 @@
 //! Identify the machine before opening a vendor interface. A family hint is never a write grant.
 pub(crate) mod acer;
+pub(crate) mod asus;
 mod catalog;
+pub(crate) use catalog::TRITON;
+mod report;
 use serde_json::{json, Value};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::ERROR_SUCCESS;
@@ -13,7 +16,9 @@ pub enum Provider {
     Triton515,
     /// Family identified, but the calibration and write paths have not been verified.
     AcerProbe,
-    /// No vendor firmware queries. Includes ASUS until an independent adapter is tested.
+    /// Windows Plug and Play inventory only. Never opens Acer WMI.
+    AsusInventory,
+    /// No vendor firmware queries.
     Windows,
 }
 
@@ -64,20 +69,28 @@ impl Device {
         Self { vendor, model, family, provider, series, bios_version: String::new() }
     }
 
+    /// A built-in key only. Neither paths nor identifiers are derived from arbitrary firmware strings.
+    #[must_use]
+    pub fn profile_id(&self) -> Option<&'static str> {
+        catalog::exact(&self.vendor, &self.model).map(|p| p.id)
+    }
+
     /// Vendor-neutral identification for both the dashboard and diagnostics.
     #[must_use]
     pub fn info(&self, read_only: bool) -> Value {
         let provider = match self.provider {
             Provider::Triton515 => "Acer WMI · PT515-51",
             Provider::AcerProbe => "Acer · probe only",
+            Provider::AsusInventory => "ASUS · Windows PnP",
             Provider::Windows => "Windows · SMBIOS",
         };
         let level = match self.provider {
             Provider::Triton515 => "profile",
             Provider::AcerProbe => "probe",
+            Provider::AsusInventory => "inventory",
             Provider::Windows => "identity",
         };
-        json!({"schema":1,"level":level,"series":self.series,"bios":self.bios_version,"vendor":self.vendor,"model":self.model,"family":self.family,"provider":provider,
+        json!({"schema":1,"profileId":self.profile_id(),"level":level,"series":self.series,"bios":self.bios_version,"vendor":self.vendor,"model":self.model,"family":self.family,"provider":provider,
                "readonly":read_only||self.provider!=Provider::Triton515,"version":env!("CARGO_PKG_VERSION")})
     }
 }

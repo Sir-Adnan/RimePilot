@@ -32,6 +32,23 @@ pub(crate) fn capabilities<B: Backend>(ctl: &Controller<B>) -> Value {
     })
 }
 
+pub(crate) fn compatible(c: &crate::controller::Capabilities) -> bool {
+    c.fan_slots == 0b1_1001 && c.sensors.contains(&Sensor::CpuTemp) && c.sensors.contains(&Sensor::GpuTemp)
+}
+pub(crate) fn readings<B: Backend>(ctl: &Controller<B>) -> Value {
+    let mut samples = [None; 6];
+    let mut duty = [None; 3];
+    for (s, value) in ctl.read_sensors() {
+        if let Some(i) = Sensor::ALL.iter().position(|&k| k == s) {
+            samples[i] = value;
+            if i >= 3 {
+                duty[i - 3] = ctl.read_fan_duty(s);
+            }
+        }
+    }
+    json!({"samples":samples,"duty":duty})
+}
+
 pub(crate) fn state<B: Backend>(ctl: &Controller<B>) -> Value {
     let s = &ctl.settings;
     json!({
@@ -63,6 +80,7 @@ pub(crate) fn apply<B: Backend>(ctl: &mut Controller<B>, key: &str, v: &Value) -
     match key {
         "mode" => match v.as_str().ok_or(BAD)? {
             name if name == mode(ctl) => {}
+            "auto" => ctl.set_auto_fans()?,
             "eco" => return ctl.set_eco(true),
             "turbo" => ctl.set_turbo(true)?,
             "balanced" => ctl.set_balanced(true)?,
@@ -96,6 +114,12 @@ pub(crate) fn apply<B: Backend>(ctl: &mut Controller<B>, key: &str, v: &Value) -
         "usb" => ctl.set_usb_charge(number(v)?)?,
         "timeout" => ctl.set_kb_timeout(number(v)?)?,
         "watch" if ctl.caps.turbo_flag => ctl.settings.turbo_button = flag()?,
+        "palette" => {
+            let [left, mid_left, mid_right, right] = v.as_array().ok_or(BAD)?.as_slice() else {
+                return Err(BAD);
+            };
+            ctl.set_palette([color(left)?, color(mid_left)?, color(mid_right)?, color(right)?])?;
+        }
         "zone" => ctl.set_zone_color(usize::from(number(&v[0])?), color(&v[1])?)?,
         "brightness" | "effect" | "direction" | "speed" | "color" => {
             let mut kb = ctl.settings.kb;
@@ -142,6 +166,8 @@ mod tests {
             ("speed", json!(0)),
             ("direction", json!(4)),
             ("zone", json!([200, "#abcdff"])),
+            ("palette", json!(["#ff0000"])),
+            ("palette", json!(["#000000", "#111111", "#aaaaaa", "nope"])),
             ("brightness", json!(45)),
             ("boot", json!("false")),
             ("shell", json!(1)),
@@ -150,6 +176,48 @@ mod tests {
         }
         assert_eq!(before, state(&c));
         assert_eq!(c.hw.sets().len(), 0);
+    }
+    #[test]
+    fn palette_honors_zone_mask_and_restores_settings_on_failure() {
+        use crate::protocol::Method::SetGamingRgbKb;
+        let mut c = sample();
+        c.caps.zones = 5;
+        let old = c.settings.zones;
+        let input = json!(["#ff0000", "#00ff00", "#0000ff", "#ffffff"]);
+        *c.hw.fail.borrow_mut() = Some((SetGamingRgbKb, 1));
+        assert!(apply(&mut c, "palette", &input).is_err());
+        assert_eq!(c.settings.zones, old);
+        *c.hw.fail.borrow_mut() = None;
+        c.hw.take();
+        apply(&mut c, "palette", &input).unwrap();
+        assert_eq!(c.settings.zones, [Rgb::new(255, 0, 0), old[1], Rgb::new(0, 0, 255), old[3]]);
+        assert_eq!(c.hw.sets().iter().filter(|(m, _)| *m == SetGamingRgbKb).count(), 2);
+        apply(&mut c, "effect", &json!(1)).unwrap();
+        assert!(apply(&mut c, "palette", &input).is_err());
+    }
+    #[test]
+    fn auto_leaves_profiles_and_sets_both_groups_together() {
+        use crate::protocol::Method::SetGamingFanBehavior;
+        let mut c = sample();
+        for profile in ["balanced", "eco", "turbo"] {
+            c.power.update(true, Some(90));
+            c.set_fan_mode(FanGroup::Cpu, FanMode::Custom).unwrap();
+            c.set_fan_mode(FanGroup::Gpu, FanMode::Max).unwrap();
+            apply(&mut c, "mode", &json!(profile)).unwrap();
+            let previous = state(&c);
+            *c.hw.fail.borrow_mut() = Some((SetGamingFanBehavior, 2));
+            assert!(apply(&mut c, "mode", &json!("auto")).is_err());
+            assert_eq!(state(&c), previous);
+            *c.hw.fail.borrow_mut() = None;
+            c.hw.take();
+            apply(&mut c, "mode", &json!("auto")).unwrap();
+            assert_eq!(mode(&c), "manual");
+            assert_eq!(state(&c)["effective"], json!(["auto", "auto"]));
+            assert_eq!(c.hw.sets().iter().filter(|(m, _)| *m == SetGamingFanBehavior).count(), 1);
+            c.hw.take();
+            apply(&mut c, "mode", &json!("auto")).unwrap();
+            assert_eq!(c.hw.sets().len(), 0);
+        }
     }
     #[test]
     fn dashboard_uses_controller_and_validated_curves() {

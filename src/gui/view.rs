@@ -6,7 +6,7 @@ use webview2_com::{
     CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler, Error,
     Microsoft::Web::WebView2::Win32::{
         CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller, ICoreWebView2Controller4,
-        ICoreWebView2Settings3,
+        ICoreWebView2Settings3, ICoreWebView2Settings9,
     },
     NavigationStartingEventHandler, NewWindowRequestedEventHandler, Result, WebMessageReceivedEventHandler,
 };
@@ -33,7 +33,10 @@ fn document() -> String {
         ("overview", include_str!("../../ui/overview.js")),
         ("cooling", include_str!("../../ui/cooling.js")),
         ("lighting", include_str!("../../ui/lighting.js")),
+        ("charts", include_str!("../../ui/charts.js")),
+        ("monitor", include_str!("../../ui/monitor.js")),
         ("compatibility", include_str!("../../ui/compatibility.js")),
+        ("desktop", include_str!("../../ui/desktop.js")),
         ("pages", include_str!("../../ui/pages.js")),
         ("app", include_str!("../../ui/app.js")),
     ] {
@@ -47,8 +50,9 @@ pub(super) struct View {
     web: ICoreWebView2,
     pub inbox: Receiver<Value>,
     pub ready: bool,
-    pub mini: bool,
-    pub previous: RECT,
+    pub custom_frame: bool,
+    visible: std::cell::Cell<Option<bool>>,
+    pub saved: Option<windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT>,
 }
 
 impl Drop for View {
@@ -60,6 +64,19 @@ impl Drop for View {
 }
 
 impl View {
+    unsafe fn configure(&mut self) -> Result<()> {
+        let settings = self.web.Settings()?;
+        self.custom_frame =
+            settings.cast::<ICoreWebView2Settings9>().and_then(|s| s.SetIsNonClientRegionSupportEnabled(true)).is_ok();
+        settings.SetAreDevToolsEnabled(false)?;
+        settings.SetAreDefaultContextMenusEnabled(false)?;
+        settings.SetAreHostObjectsAllowed(false)?;
+        settings.SetIsStatusBarEnabled(false)?;
+        settings.SetIsZoomControlEnabled(false)?;
+        settings.cast::<ICoreWebView2Settings3>()?.SetAreBrowserAcceleratorKeysEnabled(false)?;
+        self.ctl.cast::<ICoreWebView2Controller4>()?.SetAllowExternalDrop(false)?;
+        Ok(())
+    }
     pub unsafe fn create(hwnd: HWND) -> Result<Self> {
         let base = std::env::var_os("LOCALAPPDATA").ok_or(Error::TaskCanceled)?;
         let folder = std::path::PathBuf::from(base).join(r"RimePilot\WebView2");
@@ -93,15 +110,16 @@ impl View {
         let ctl = rx.recv().ok().flatten().ok_or(Error::TaskCanceled)?;
         let web = ctl.CoreWebView2()?;
         let (tx, inbox) = mpsc::sync_channel(32);
-        let view = Self { ctl, web, inbox, ready: false, mini: false, previous: RECT::default() };
-        let settings = view.web.Settings()?;
-        settings.SetAreDevToolsEnabled(false)?;
-        settings.SetAreDefaultContextMenusEnabled(false)?;
-        settings.SetAreHostObjectsAllowed(false)?;
-        settings.SetIsStatusBarEnabled(false)?;
-        settings.SetIsZoomControlEnabled(false)?;
-        settings.cast::<ICoreWebView2Settings3>()?.SetAreBrowserAcceleratorKeysEnabled(false)?;
-        view.ctl.cast::<ICoreWebView2Controller4>()?.SetAllowExternalDrop(false)?;
+        let mut view = Self {
+            ctl,
+            web,
+            inbox,
+            ready: false,
+            custom_frame: false,
+            visible: std::cell::Cell::new(None),
+            saved: None,
+        };
+        view.configure()?;
         let mut token = 0;
         let mut first = true;
         view.web.add_NavigationStarting(
@@ -168,6 +186,9 @@ impl View {
         }
     }
     pub unsafe fn visible(&self, show: bool) {
+        if self.visible.replace(Some(show)) == Some(show) {
+            return;
+        }
         let _ = self.ctl.SetIsVisible(show);
         self.send(&serde_json::json!({"visible":show}));
     }

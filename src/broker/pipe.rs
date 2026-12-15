@@ -23,7 +23,8 @@ use windows::{
         },
         System::{
             Pipes::{
-                CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PIPE_REJECT_REMOTE_CLIENTS,
+                CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PeekNamedPipe,
+                PIPE_REJECT_REMOTE_CLIENTS,
             },
             Threading::{
                 GetCurrentProcess, GetProcessId, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
@@ -89,9 +90,12 @@ fn same_user_and_image(pid: u32) -> io::Result<Owned<HANDLE>> {
 }
 
 fn create(pid: u32) -> io::Result<File> {
+    create_named(&name(pid))
+}
+fn create_named(path: &str) -> io::Result<File> {
     unsafe {
         let handle = CreateNamedPipeW(
-            &HSTRING::from(name(pid)),
+            &HSTRING::from(path),
             PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_REJECT_REMOTE_CLIENTS,
             1,
@@ -122,13 +126,17 @@ fn accept(file: &File, child: HANDLE) -> io::Result<()> {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    Err(io::Error::other("Hardware process unavailable. Check the account and start the app normally."))
+    Err(io::Error::other("helper-unavailable"))
 }
-pub(super) fn launch() -> io::Result<File> {
+pub(super) fn launch(read_only: bool) -> io::Result<File> {
     let pid = std::process::id();
     let server = create(pid)?;
+    launch_role(server, if read_only { "--sensors" } else { "--hardware" })
+}
+fn launch_role(server: File, role: &str) -> io::Result<File> {
+    let pid = std::process::id();
     let exe = HSTRING::from(std::env::current_exe()?.as_os_str());
-    let args = HSTRING::from(format!("--hardware {pid}"));
+    let args = HSTRING::from(format!("{role} {pid}"));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_u32::<SHELLEXECUTEINFOW>(),
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
@@ -138,19 +146,27 @@ pub(super) fn launch() -> io::Result<File> {
         ..Default::default()
     };
     unsafe {
-        ShellExecuteExW(&raw mut info)?;
+        if let Err(error) = ShellExecuteExW(&raw mut info) {
+            if error.code() == windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() {
+                return Err(io::Error::other("cancelled"));
+            }
+            return Err(io::Error::other("helper-unavailable"));
+        }
         let child = Owned::new(info.hProcess);
         accept(&server, *child)?;
     }
     Ok(server)
 }
 pub(super) fn connect(pid: u32) -> io::Result<(File, Owned<HANDLE>)> {
+    connect_named(pid, &name(pid))
+}
+fn connect_named(pid: u32, path: &str) -> io::Result<(File, Owned<HANDLE>)> {
     let peer = same_user_and_image(pid)?;
     let file = OpenOptions::new()
         .read(true)
         .write(true)
         .security_qos_flags((SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION).0)
-        .open(name(pid))?;
+        .open(path)?;
     let mut server = 0;
     unsafe {
         GetNamedPipeServerProcessId(HANDLE(file.as_raw_handle()), &raw mut server)?;
@@ -180,10 +196,88 @@ pub(super) fn receive(mut stream: impl Read) -> io::Result<Value> {
     Ok(serde_json::from_slice(&data)?)
 }
 
+// One reader, one request in flight. Wait for the complete frame before doing
+// a blocking read, including when a helper stalls partway through its reply.
+pub(super) fn reply(file: &File, timeout: Duration) -> io::Result<Value> {
+    wait_for_frame(file, timeout, Duration::from_millis(20))
+}
+fn wait_for_frame(file: &File, timeout: Duration, interval: Duration) -> io::Result<Value> {
+    let start = Instant::now();
+    loop {
+        let mut header = [0u8; 4];
+        let (mut copied, mut available) = (0, 0);
+        unsafe {
+            PeekNamedPipe(
+                HANDLE(file.as_raw_handle()),
+                Some(header.as_mut_ptr().cast()),
+                4,
+                Some(&raw mut copied),
+                Some(&raw mut available),
+                None,
+            )?;
+        }
+        if copied == 4 {
+            let size = u32::from_le_bytes(header) as usize;
+            if !(1..=LIMIT).contains(&size) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            if available as usize >= size + 4 {
+                return receive(file);
+            }
+        }
+        if start.elapsed() >= timeout {
+            return Err(io::Error::other("helper-timeout"));
+        }
+        std::thread::sleep(interval);
+    }
+}
+
+/// Independent, PID-pinned channel for the native frame reader. Never shares
+/// a pipe or a command dispatcher with the hardware controller.
+pub struct FrameChannel {
+    stream: File,
+    _peer: Option<Owned<HANDLE>>,
+}
+impl FrameChannel {
+    /// Start the frame-only role following an explicit user request.
+    ///
+    /// # Errors
+    /// Returns an error on elevation failure or a mismatched client.
+    pub fn request() -> io::Result<Self> {
+        if elevated()? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let server = create_named(&format!("{}-frames", name(std::process::id())))?;
+        Ok(Self { stream: launch_role(server, "--frames")?, _peer: None })
+    }
+    /// Connect only to a matching dashboard process.
+    ///
+    /// # Errors
+    /// Returns an error on missing elevation or failed peer checks.
+    pub fn join(pid: u32) -> io::Result<Self> {
+        if !elevated()? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let (stream, peer) = connect_named(pid, &format!("{}-frames", name(pid)))?;
+        Ok(Self { stream, _peer: Some(peer) })
+    }
+    /// # Errors
+    /// Rejects oversized or interrupted messages.
+    pub fn write(&self, value: &Value) -> io::Result<()> {
+        send(&self.stream, value)
+    }
+    /// # Errors
+    /// Rejects malformed, stalled or disconnected peers.
+    pub fn read(&self, timeout: Duration) -> io::Result<Value> {
+        wait_for_frame(&self.stream, timeout, Duration::from_millis(80))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    static SERVER: std::sync::Mutex<()> = std::sync::Mutex::new(());
     #[test]
     fn bounded_frames() {
         let mut data = vec![];
@@ -199,6 +293,7 @@ mod tests {
     fn local_pipe_checks_both_endpoints() {
         use std::process::Command;
         const ENV: &str = "RIMEPILOT_TEST_PARENT";
+        let _lock = SERVER.lock().unwrap();
         if let Ok(parent) = std::env::var(ENV) {
             let (client, _peer) = connect(parent.parse().unwrap()).unwrap();
             assert_eq!(receive(&client).unwrap(), json!(["hello", 1]));
@@ -217,8 +312,21 @@ mod tests {
         accept(&server, handle).unwrap();
         assert!(accept(&server, unsafe { GetCurrentProcess() }).is_err());
         send(&server, &json!(["hello", 1])).unwrap();
-        assert_eq!(receive(&server).unwrap(), json!(true));
+        assert_eq!(reply(&server, Duration::from_secs(3)).unwrap(), json!(true));
         assert!(child.wait().unwrap().success());
         assert!(receive(&server).is_err());
+    }
+    #[test]
+    fn stalled_and_partial_frames_have_one_deadline() {
+        let _lock = SERVER.lock().unwrap();
+        let pid = std::process::id();
+        let server = create(pid).unwrap();
+        let (mut client, _peer) = connect(pid).unwrap();
+        for bytes in [&[][..], &[4, 0], &[0, 0, b't']] {
+            client.write_all(bytes).unwrap();
+            assert_eq!(reply(&server, Duration::ZERO).unwrap_err().to_string(), "helper-timeout");
+        }
+        client.write_all(b"rue").unwrap();
+        assert_eq!(reply(&server, Duration::ZERO).unwrap(), json!(true));
     }
 }

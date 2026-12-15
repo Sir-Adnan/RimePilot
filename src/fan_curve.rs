@@ -159,7 +159,14 @@ impl FanTrack {
     /// Feed one raw temperature reading; returns the new fan percentage. Speeds go up at once
     /// but come down gradually (`DOWN_DEADBAND`, `DOWN_STEP`, `STOP_HYSTERESIS`).
     pub fn step(&mut self, curve: &FanCurve, raw: f32) -> u8 {
+        self.follow(curve, raw, false)
+    }
+
+    /// Use the same validated curve with a faster attack on a sharp rise above
+    /// its start point. Cooling, emergency response and down-ramp stay unchanged.
+    pub(crate) fn follow(&mut self, curve: &FanCurve, raw: f32, smart: bool) -> u8 {
         let mut ema = match self.ema {
+            Some(e) if smart && raw >= f32::from(curve.start()) && raw - e >= 6.0 => e + 0.6 * (raw - e),
             None => raw,
             Some(e) => e + EMA_ALPHA * (raw - e),
         };
@@ -193,6 +200,18 @@ impl FanTrack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smart_ramps_earlier_without_bypassing_the_curve() {
+        let curve = FanCurve::balanced_default();
+        let mut normal = FanTrack::default();
+        normal.step(&curve, 62.);
+        let mut fast = normal;
+        assert!(fast.follow(&curve, 84., true) > normal.step(&curve, 84.));
+        assert!(fast.pct() <= curve.pct_at(84.));
+        assert_eq!(fast.follow(&curve, 95., true), 100);
+        assert_eq!(fast.follow(&curve, 35., true), 90);
+    }
 
     /// Behaviour tests use fixed curves so they do not depend on the defaults.
     fn old_balanced() -> FanCurve {

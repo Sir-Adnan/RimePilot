@@ -10,13 +10,17 @@
 //! its `EcoLimiter`.
 
 use crate::controller::{EcoLimiter, Error, Result};
-use crate::system::{as_plain_user, hidden_command, size_u32, system32_exe};
-use std::path::PathBuf;
+use crate::system::{as_plain_user, clock_cap_pending, hidden_command, mark_clock_cap, size_u32, system32_exe};
+use std::{os::windows::io::AsRawHandle, path::PathBuf, process::Stdio};
 use windows::core::GUID;
 use windows::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HLOCAL, WIN32_ERROR};
 use windows::Win32::System::Power::{
     PowerDuplicateScheme, PowerEnumerate, PowerGetActiveScheme, PowerReadFriendlyName, PowerSetActiveScheme,
     PowerWriteACValueIndex, PowerWriteDCValueIndex, PowerWriteFriendlyName, ACCESS_SCHEME,
+};
+use windows::Win32::{
+    Foundation::{HANDLE, WAIT_OBJECT_0},
+    System::Threading::WaitForSingleObject,
 };
 
 /// Name of the power plan Eco creates and activates.
@@ -149,36 +153,64 @@ fn read_prev_plan() -> Option<GUID> {
 }
 
 /// Record the user's plan (as 32 hex digits) so it can be restored, even after a crash.
-fn write_prev_plan(plan: &GUID) {
-    if let Some(path) = app_data_file(PREV_PLAN_FILE) {
-        let _ = as_plain_user(|| {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            std::fs::write(&path, format!("{:032x}", plan.to_u128()))
-        });
-    }
+fn write_prev_plan(plan: &GUID) -> Result<()> {
+    let path = app_data_file(PREV_PLAN_FILE).ok_or_else(|| Error::Os("Missing APPDATA".into()))?;
+    as_plain_user(|| {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, format!("{:032x}", plan.to_u128()))?;
+        std::fs::rename(tmp, &path)
+    })
+    .map_err(|e| storage_error(&e))
 }
 
-fn forget_prev_plan() {
+fn storage_error(error: &std::io::Error) -> Error {
+    Error::Os(format!("Could not record Eco recovery state ({error})"))
+}
+
+pub(crate) fn legacy_plan_pending() -> bool {
+    read_prev_plan().is_some()
+}
+
+fn forget_prev_plan() -> Result<()> {
     for name in [PREV_PLAN_FILE, OLD_PREV_PLAN_FILE] {
         if let Some(path) = app_data_file(name) {
-            let _ = as_plain_user(|| std::fs::remove_file(path));
+            if let Err(e) = as_plain_user(|| std::fs::remove_file(path)) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(storage_error(&e));
+                }
+            }
         }
     }
+    Ok(())
 }
 
 /// Run `nvidia-smi` (from System32, where the NVIDIA driver installs it) without a console
 /// window; the error is its first output line.
-fn nvidia_smi(args: &[&str]) -> std::result::Result<(), String> {
+fn nvidia_smi(args: &[&str]) -> Result<Option<String>> {
     if !system32_exe("nvidia-smi.exe").exists() {
-        return Err("nvidia-smi not found".into());
+        return Ok(Some("nvidia-smi not found".into()));
     }
-    let out = hidden_command("nvidia-smi.exe").args(args).output().map_err(|e| e.to_string())?;
-    if out.status.success() {
-        return Ok(());
+    let mut child = match hidden_command("nvidia-smi.exe")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => return Ok(Some(e.to_string())),
+    };
+    // Only the child we just launched. Bound the wait on the controller thread.
+    if unsafe { WaitForSingleObject(HANDLE(child.as_raw_handle()), 3000) } != WAIT_OBJECT_0 {
+        let _ = child.kill();
+        return Err(Error::Os("GPU clock operation timed out".into()));
     }
-    Err(first_output_line(&out.stdout, &out.stderr).unwrap_or_else(|| "nvidia-smi failed".into()))
+    let out = child.wait_with_output().map_err(|e| Error::Os(e.to_string()))?;
+    Ok((!out.status.success())
+        .then(|| first_output_line(&out.stdout, &out.stderr).unwrap_or_else(|| "nvidia-smi failed".into())))
 }
 
 /// The first non-empty line a program printed, stdout before stderr. The two streams are read
@@ -202,7 +234,7 @@ impl EcoLimiter for WindowsEcoLimiter {
         if on {
             // Remember the user's plan (unless ours is already active, e.g. after a crash).
             if Some(active) != eco_plan {
-                write_prev_plan(&active);
+                write_prev_plan(&active)?;
             }
             let plan = match eco_plan {
                 Some(p) => p,
@@ -213,23 +245,30 @@ impl EcoLimiter for WindowsEcoLimiter {
             if gpu_mhz == 0 {
                 return Ok(None);
             }
-            let capped = nvidia_smi(&["-lgc", &format!("{GPU_MIN_MHZ},{gpu_mhz}")]);
-            return Ok(capped.err().map(|e| format!("GPU clock cap not applied: {e}")));
+            let already_owned = clock_cap_pending().map_err(|e| storage_error(&e))?;
+            mark_clock_cap(true).map_err(|e| storage_error(&e))?;
+            let failure = nvidia_smi(&["-lgc", &format!("{GPU_MIN_MHZ},{gpu_mhz}")])?;
+            if failure.is_some() && !already_owned {
+                mark_clock_cap(false).map_err(|e| storage_error(&e))?;
+            }
+            return Ok(failure.map(|e| format!("GPU clock cap not applied: {e}")));
         }
-        // Off. A cheap no-op when Eco was not active (this runs at every start, for crash recovery).
+        // Never reset an unrelated clock cap just because an Eco plan exists.
         let prev = read_prev_plan();
         let ours_active = eco_plan.is_some() && Some(active) == eco_plan;
-        if !ours_active && prev.is_none() {
-            return Ok(None);
-        }
+
         if ours_active {
             let back = prev.filter(|g| Some(*g) != eco_plan).unwrap_or(WINDOWS_BALANCED);
             set_active_plan(&back).or_else(|_| set_active_plan(&WINDOWS_BALANCED))?;
         }
-        forget_prev_plan();
-        // Reset the clocks; a failure only matters when a cap was set.
-        let reset = nvidia_smi(&["-rgc"]);
-        Ok(reset.err().filter(|_| gpu_mhz != 0).map(|e| format!("GPU clock cap not removed: {e}")))
+        if clock_cap_pending().map_err(|e| storage_error(&e))? {
+            if let Some(e) = nvidia_smi(&["-rgc"])? {
+                return Err(Error::Os(format!("GPU clock cap not removed: {e}")));
+            }
+            mark_clock_cap(false).map_err(|e| storage_error(&e))?;
+        }
+        forget_prev_plan()?;
+        Ok(None)
     }
 }
 

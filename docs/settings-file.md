@@ -1,21 +1,32 @@
 # Settings file
 
-RimePilot keeps your choices in **`%APPDATA%\RustyPredator\settings.ini`**, as plain `key=value`
-lines. The window writes it on every change, so you rarely need to touch it. Editing by hand is
-useful for the Eco GPU cap. Curves are also editable in Cooling. The separate `appearance.json` file in the same folder stores language, palette, motion and manually activated game presets. Changing these preferences alone never creates hardware settings.
+RimePilot keeps your choices in **`%APPDATA%\RustyPredator\profiles\acer-pt515-51\settings.ini`**, as plain `key=value`
+lines. The hardware helper writes it on changes, so you rarely need to touch it. Editing by hand is
+useful for the Eco GPU cap. Curves are also editable in Cooling. The device folder is selected by an exact, built-in model key. Family names and free-form BIOS values cannot create hardware paths.
+
+On the first approved PT515-51 control session with no model file, the helper copies the previous `%APPDATA%\RustyPredator\settings.ini` under restricted user rights. The older PredatorLite location is a fallback. The original remains intact. A successful import leaves `settings.imported` beside the new file to prevent a deleted configuration from reactivating old preferences. Existing model files take priority. Empty, oversized (over 64 KiB), unreadable or non-UTF-8 files stop activation. Monitoring and sensor-only access never import settings.
+
+The shared RustyPredator directory still holds the original desktop preferences (`appearance.json`, including its own presets) and native UI preferences (`slint-v2.bin`). Slint reads older `slint-games.json` presets only for PT515-51 and saves the next edit in the model folder. Appearance preferences do not create hardware settings.
+
+The PT515-51 listener stores one byte in `pt515-51-key-v1` under the same user directory. Only an explicit enable persists a byte of 1. Checking updates is manual. Downloads are kept separately in `%LOCALAPPDATA%\RimePilot\Updates`.
+
+The native dashboard stores physical screen coordinates, logical width and height, and a maximized bit in `slint-window-v1.txt` beside the UI preferences. Turning off **Remember window** replaces these values with `off`. Inspection uses a separate `slint-window-inspect-v1.txt`. The panel never stores its own bounds. Benchmarks skip these files. Sign-in registration uses a separate current-user Windows [startup entry](installation.md#start-at-logon).
+
+Native [Theme Studio](../prototypes/slint/README.md#personalize-the-dashboard) stores the chosen look and card layout in `%APPDATA%\RustyPredator\slint-studio-v1.txt`. The first line holds the RP1 theme code. The second line records one of six card orders and switches for GPU first, hidden battery and initial temperature history. The optional next four lines store the local Mica preference and three RP1 slots (a dash marks an empty slot). Older two-line files open with a solid background and empty slots. The renderer replaces this small file on explicit save or preset selection. Malformed files fall back to the selected base and default layout. A different startup base suppresses custom colors for that launch. Benchmarks skip this file. Dismissing Quick start creates a local `slint-welcome-v1` marker beside it on a normal managed launch. Inspection and benchmarks skip the automatic guide and marker.
+
+The native [game detection rules](gaming.md) use `game-rules.json` in the same model folder. The JSON array holds only filename and mode pairs. A damaged or oversized file disables editing until repaired or moved aside with the app closed. Inspection and unrecognized devices use a temporary list. Detection, Auto-apply, global hotkeys and Smart Cooling are session options and always start off.
 
 To edit it:
 1. Exit RimePilot (tray icon > Exit). The app would overwrite your edits on its next change.
 2. Edit the file.
-3. Start RimePilot again.
+3. Start RimePilot again. Saved hardware settings take effect after you enable control.
 
 Parsing is forgiving:
 - Unknown keys and invalid values are ignored, and the default is used instead.
 - Lines starting with `#`, `;` or `[` are comments.
 - Keys written by pre-release builds are still understood.
 
-If the file is missing, RimePilot shows the firmware's current state and changes nothing
-until you change something.
+With no settings file, a fresh control session reads the current state and may subscribe to button events. An interrupted session runs [Safe Recovery](safe-recovery.md) first. Use monitoring for a read-only launch.
 
 ## Example
 

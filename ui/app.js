@@ -1,6 +1,7 @@
 "use strict";
 
 function navigation() {
+  renderCaption();
   const pages = pageNames();
   if (device.readonly) {
     delete pages.cooling;
@@ -16,6 +17,10 @@ function navigation() {
   q("#lang").textContent = fa() ? "EN" : "فارسی";
   q("#compact").innerHTML = icon(mini ? "Maximize2" : "Minimize2");
   q("#compact").setAttribute("aria-label", mini ? t("Restore", "بازگشت") : t("Quick panel", "پنل سریع"));
+  q("#compact").title = q("#compact").getAttribute("aria-label") + " · Ctrl+Shift+M";
+  q("#tray").innerHTML = icon("Tray");
+  q("#tray").title = t("Hide to system tray", "انتقال به کنار ساعت") + " · Ctrl+Shift+H";
+  q("#tray").setAttribute("aria-label", q("#tray").title);
   q("#compact").hidden = !!device.readonly;
   q("nav").innerHTML =
     Object.entries(pages)
@@ -24,6 +29,7 @@ function navigation() {
           `<button data-page="${key}" aria-pressed="${page === key}">${icon(glyph)}${text}</button>`,
       )
       .join("") + '<span class="marker"></span>';
+  q("nav [data-page=settings]").title = t("Settings", "تنظیمات") + " · Ctrl+,";
   q("#connection").innerHTML =
     icon("Monitor") +
     `<bdi>${esc(device.model)}</bdi>` +
@@ -37,6 +43,7 @@ function layout() {
   }
   if (q(".field")) draw();
   drawCurve();
+  plotUsage();
   plotHistory();
 }
 function render(animate = true) {
@@ -75,6 +82,7 @@ function render(animate = true) {
   if (!device.readonly) animateMode(false);
   updateTargets();
   updateReadings();
+  updateUsage();
   layout();
   spin();
   if (focus) q(`[data-setting="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
@@ -99,7 +107,10 @@ function updateTargets() {
   );
 }
 function receive(data) {
+  if ("frame" in data) setCaption(data);
   if (data.caps) {
+    probe = "";
+    telemetry = { samples: [], duty: [], allowed: false };
     if (data.device.readonly) {
       historyData.length = 0;
       draft = null;
@@ -112,6 +123,15 @@ function receive(data) {
   }
   if ("visible" in data) {
     visible = data.visible;
+    if (!visible) {
+      resources = {};
+      usageTrail.length = 0;
+      if (device.readonly) {
+        telemetry = { samples: [], duty: [], allowed: false };
+        if (state) updateReadings();
+      }
+      updateUsage();
+    }
     if (state) {
       theme();
       spin();
@@ -129,9 +149,14 @@ function receive(data) {
   if (data.error && state) render(false);
   if (data.error)
     toast(
-      data.error === "save"
-        ? t("Could not save changes", "ذخیرهٔ تغییرات ممکن نیست")
-        : t("Unable to apply", "اعمال تغییر ممکن نیست") + " · " + data.error,
+      data.error === "tray"
+        ? t(
+            "System tray unavailable. Try again shortly.",
+            "آیکون کنار ساعت در دسترس نیست. کمی بعد دوباره تلاش کنید.",
+          )
+        : data.error === "save"
+          ? t("Could not save changes", "ذخیرهٔ تغییرات ممکن نیست")
+          : t("Unable to apply", "اعمال تغییر ممکن نیست") + " · " + data.error,
       true,
     );
   if (data.state) {
@@ -154,9 +179,11 @@ function receive(data) {
       render(false);
     else updateTargets();
   }
-  if (data.samples) {
+  monitorData(data);
+  if (data.samples && (!data.probe || (device.readonly && !device.pending && visible))) {
     telemetry = data;
-    if (!device.readonly) historyData.push([Date.now(), ...data.samples.slice(0, 2)]);
+    if (!device.readonly || data.probe === "stream" || data.probe === "lost")
+      historyData.push([Date.now(), ...data.samples.slice(0, 2)]);
     if (historyData.length > 151) historyData.shift();
     if (state) updateReadings();
   }
@@ -184,6 +211,7 @@ root.addEventListener("click", (event) => {
   if (!b || b.disabled || !state) return;
   const d = b.dataset;
   if (b.id === "enable" && device.canEnable && !device.pending) send("enable", true);
+  else if (b.id === "retry-sensors") send("retrySensors", true);
   else if (b.id === "select-report") {
     q("textarea").focus();
     q("textarea").select();
@@ -201,11 +229,15 @@ root.addEventListener("click", (event) => {
       render(false);
     });
   else if (d.theme) changePrefs("theme", d.theme);
-  else if (b.id === "lang") changePrefs("lang", fa() ? "en" : "fa");
+  else if (b.id === "window-settings") {
+    q(".desktop").scrollIntoView({ behavior: still() ? "instant" : "smooth", block: "center" });
+    q("[data-setting=closeTray]").focus({ preventScroll: true });
+  } else if (b.id === "lang") changePrefs("lang", fa() ? "en" : "fa");
   else if (b.id === "compact") send("mini", !mini);
   else if (b.id === "preview") previewLight();
   else if (b.id === "history") {
     q("#chart").hidden = !q("#chart").hidden;
+    b.setAttribute("aria-expanded", String(!q("#chart").hidden));
     plotHistory();
     if (!q("#chart").hidden)
       q("#chart").scrollIntoView({ behavior: still() ? "instant" : "smooth", block: "nearest" });

@@ -1,0 +1,134 @@
+import { Studio } from "style.slint";
+import { Spotlight, Ink, Motion, Label, Action, Symbol, Panel } from "components.slint";
+import { Wordmark } from "brand.slint";
+import { Heat } from "instruments.slint";
+import { WorkspaceData } from "workspace.slint";
+
+export component QuickPanel inherits Rectangle {
+    in property <bool> fa;
+    in-out property <bool> pinned: true;
+    in property <bool> can-hide;
+    in property <bool> turbo-ready;
+    in property <Heat> heat;
+    in property <WorkspaceData> state;
+    in property <int> cpu;
+    in property <int> ram;
+    in property <int> battery;
+    in property <int> ac;
+    in property <string> notice;
+    callback expand();
+    callback park();
+    callback choose(int);
+    background: Ink.canvas;
+    WindowMoveArea {
+        height: 48px; y: 0px; width: parent.width - 128px; x: 0px;
+        Wordmark {width: 125px; x: 12px;}
+        Rectangle {width: 1px; height: 16px; x: 151px; background: Ink.edge;}
+        Label {
+            x: 163px; width: parent.width - 165px; horizontal-alignment: left;
+            font-size: 12px; color: Ink.gold; font-weight: 600;
+            text: root.fa ? "پنل سریع" : "Quick panel";
+        }
+    }
+    Action {
+        x: parent.width - 124px; y: 8px; width: 34px; height: 32px;
+        glyph: @image-url("icons/Pin.svg"); primary: root.pinned;
+        description: root.fa ? (root.pinned ? "برداشتن از روی پنجره‌ها" : "همیشه روی پنجره‌ها") : (root.pinned ? "Unpin panel" : "Keep on top");
+        hit => {root.pinned = !root.pinned;}
+    }
+    if root.can-hide: Action {
+        x: parent.width - 85px; y: 8px; width: 34px; height: 32px;
+        glyph: @image-url("icons/Tray.svg");
+        description: root.fa ? "انتقال به کنار ساعت" : "Hide to tray";
+        hit => {root.park();}
+    }
+    Action {
+        x: parent.width - 46px; y: 8px; width: 34px; height: 32px;
+        glyph: @image-url("icons/WindowBack.svg"); primary: true;
+        description: root.fa ? "بازگشت به داشبورد" : "Back to dashboard";
+        hit => {root.expand();}
+    }
+    for i in 2: Panel {
+        x: (i == 0) != (root.fa != Studio.deck.flip) ? 14px : parent.width/2 + 5px;
+        y: 49px; width: parent.width/2 - 19px; height: 99px; border-radius: 14px;
+        private property <color> tone: i == 0 ? Ink.gold : Ink.rose;
+        private property <int> speed: i == 0 ? root.heat.cpu-rpm : root.heat.gpu-rpm;
+        background: @linear-gradient(123deg, tone.mix(Ink.panel,0.085),Ink.panel 82%);
+        border-color: hover.has-hover ? tone.with-alpha(0.65) : Ink.edge;
+        animate border-color {duration:Motion.fast;}
+        hover := TouchArea {}
+        Spotlight { active: hover.has-hover; px: hover.mouse-x; py: hover.mouse-y; tone: parent.tone; corner: 14px; }
+        Rectangle {
+            width: 54px; height: self.width; x: parent.width - 65px; y: 31px;
+            transform-rotation: Motion.smooth && hover.has-hover ? 36deg : 0deg;
+            animate transform-rotation {duration:Motion.glide; easing:ease-out;}
+            Image {source: @image-url("icons/Blades.svg"); width: 100%;height:100%;}
+            Rectangle {width: 4px; height:4px; border-radius: 2px; background: i == 0 ? Ink.gold : Ink.rose;}
+        }
+        Symbol { x: 13px; y: 12px; source: i == 0 ? @image-url("icons/Cpu.svg") : @image-url("icons/Gpu.svg"); tone: parent.tone; }
+        if i==1 && root.heat.windows: Label {
+            x: parent.width - 80px; width: 66px; y: 10px; height: 22px;
+            horizontal-alignment: right; font-size: 11px; text: root.fa ? "ویندوز" : "Windows";
+        }
+        Label {x: 38px; y: 10px; height: 22px; text: i == 0 ? "CPU" : "GPU"; font-weight: 600; color: parent.tone;}
+        Label {
+            x: 13px; y: 33px; height: 37px; font-size: 31px; font-weight: 600; color: Ink.white;
+            font-family: Ink.typeface; text: Ink.reading(i == 0 ? root.heat.cpu : root.heat.gpu,true);
+        }
+        Symbol {x: 14px; y: 73px; width: 14px; source: @image-url("icons/Fan.svg");}
+        Label {x: 35px; y: 70px; height: 20px; font-size: 12px; text: (parent.speed < 0 ? "—" : "" + parent.speed) + " RPM";}
+    }
+    for value[i] in [root.cpu, root.ram, root.battery]: Rectangle {
+        visible: i != 2 || !Studio.deck.hide;
+        private property <int> count: Studio.deck.hide ? 2 : 3;
+        private property <int> slot: Studio.position(Studio.deck.order,i,Studio.deck.hide);
+        y: 156px; width: (parent.width - 14px) / count - 14px; height: 43px;
+        x: 14px + (self.width + 14px) * (root.fa ? count - 1 - slot : slot);
+        strip := TouchArea {}
+        Spotlight {active: strip.has-hover; px: strip.mouse-x; py: strip.mouse-y; small:true; corner: 7px; tone: parent.tone;}
+        private property <color> tone: [Ink.gold,Ink.rose,Ink.sage][i];
+        Symbol {
+            x: 0; y: 5px; width: 16px; tone: parent.tone;
+            source: i==0 ? @image-url("icons/Cpu.svg") : i==1 ? @image-url("icons/Memory.svg")
+                : root.ac == 1 ? @image-url("icons/PowerPlug.svg") : @image-url("icons/Battery.svg");
+        }
+        Label {x: 21px; y: 2px; height: 22px; text: ["CPU","RAM",root.ac == 1 ? "AC" : "BAT"][i]; font-size: 12px;}
+        Label {
+            y: 2px; height: 22px; width: parent.width; horizontal-alignment: right;
+            text: Ink.reading(value,false); color: Ink.white; font-family: Ink.typeface; font-weight: 600;
+        }
+        Rectangle {
+            y: 29px; height: 4px; background: Ink.edge; border-radius: 2px; x: 0px;
+            Rectangle {
+                height: 4px; border-radius: 2px; background: [Ink.gold,Ink.rose,Ink.sage][i];
+                x: root.fa ? parent.width - self.width : 0px;
+                width: parent.width * clamp(value/100,0,1);
+                animate width {duration:Motion.glide; easing:ease-out;}
+            }
+        }
+    }
+    if root.state.live: Rectangle {
+        x: 14px; y: 205px; width: parent.width - 28px; height: 36px;
+        for key[i] in ["auto","eco","balanced","turbo"]: Action {
+            width: (parent.width - 15px)/4;
+            x: (self.width + 5px) * (root.fa ? 3 - i : i);
+            label: root.fa ? ["خودکار","اقتصادی","متعادل","توربو"][i] : ["Auto","Eco","Balanced","Turbo"][i];
+            available: !root.state.busy && i < root.state.entries.length && root.state.entries[i].enabled && (i != 3 || root.turbo-ready);
+            filled: key == root.state.profile;
+            primary: true;
+            hit => {root.choose(i);}
+        }
+    }
+    if !root.state.live: Action {
+        width: parent.width - 28px; y: 205px; height: 36px; primary: true; with-icon: true;
+        glyph: @image-url("icons/Grid.svg");
+        label: root.fa ? "بازگشت به داشبورد" : "Open dashboard";
+        hit => {root.expand();}
+    }
+    Label {
+        width: parent.width - 28px; y: 248px; height: 22px; font-size: 12px;
+        text: root.notice != "" ? root.notice : root.state.probe;
+        color: root.notice != "" || root.state.fallback ? Ink.gold : Ink.dim;
+        horizontal-alignment: root.fa ? right : left;
+    }
+}

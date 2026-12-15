@@ -1,11 +1,14 @@
 //! All mutations, power checks, hardware events and curve deadlines live here.
 //! The pipe thread cannot block the cooling loop, even if the client stops reading.
-use super::pipe;
+use super::{
+    pipe,
+    recovery::{self, Recovery, ECO, EVENTS, FANS, TURBO},
+};
 use crate::{
     controller::{Backend, Capabilities, Controller, Error, TurboButton},
-    device::acer::{apply, capabilities, state},
+    device::acer::{apply, capabilities, compatible, readings, state},
     eco_limits::WindowsEcoLimiter,
-    protocol::{decode_event, GpuMode, HwEvent, Sensor},
+    protocol::{decode_event, FanGroup, FanMode, GpuMode, HwEvent},
     settings,
     system::{power_status, remember_pending_gpu_mode},
     wmi::{EventStream, Wmi},
@@ -19,71 +22,15 @@ use std::{
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
-/// Build the controller and put the saved settings back on the hardware. Returns it, whether a
-/// settings file existed, and the start-up status line.
-fn start_controller(wmi: Wmi, caps: Capabilities) -> (Controller<Wmi>, bool, String) {
-    let saved = crate::system::as_plain_user(|| Ok(settings::load())).ok().flatten();
-    let has_saved_settings = saved.is_some();
-    let mut ctl = Controller::new(wmi, caps, settings::Settings::default());
-    ctl.read_power = Some(power_status);
-    ctl.limiter = Box::new(WindowsEcoLimiter);
-    let (ac, pct) = power_status();
-    ctl.power.update(ac, pct);
-    ctl.settings = match saved {
-        Some(mut s) => {
-            // Saved Turbo does not come back on battery.
-            if !ctl.power.allowed() {
-                s.turbo = false;
-            }
-            s
-        }
-        // No settings yet: show what the firmware has, change nothing.
-        None => ctl.read_state(),
-    };
-    ctl.prime_mode_curve();
-    // Boot animation and LCD overdrive may have been changed in BIOS setup, USB charging in
-    // Acer Care Center: show what the firmware holds (and remember it) instead of
-    // overwriting it with the saved value.
-    if has_saved_settings && ctl.sync_firmware_owned() {
-        let _ = settings::save(&ctl.settings);
-    }
-    let restore_err = if has_saved_settings { ctl.restore().err() } else { None };
-    // Re-apply Eco's OS limits, or clean up after a crash that left them on.
-    let limits_note = match ctl.sync_limits() {
-        Ok(n) => n,
-        Err(e) => Some(e.to_string()),
-    };
-
-    let status = match restore_err {
-        Some(e) => format!("Could not restore settings: {e}"),
-        None if has_saved_settings => "Settings restored".into(),
-        None => "Ready".into(),
-    };
-    let status = match limits_note {
-        Some(n) => format!("{status} ({n})"),
-        None => status,
-    };
-    (ctl, has_saved_settings, status)
-}
-
-fn compatible(c: &Capabilities) -> bool {
-    c.fan_slots == 0b1_1001 && c.sensors.contains(&Sensor::CpuTemp) && c.sensors.contains(&Sensor::GpuTemp)
-}
 fn sample<B: Backend>(ctl: &Controller<B>) -> Value {
-    let mut samples = [None; 6];
-    let mut duty = [None; 3];
-    for (s, value) in ctl.read_sensors() {
-        if let Some(i) = Sensor::ALL.iter().position(|&k| k == s) {
-            samples[i] = value;
-            if i >= 3 {
-                duty[i - 3] = ctl.read_fan_duty(s);
-            }
-        }
-    }
+    let mut out = readings(ctl);
     let (ac, battery) = power_status();
     let mut gate = ctl.power;
     gate.update(ac, battery);
-    json!({"samples":samples,"duty":duty,"battery":battery,"ac":ac,"allowed":gate.allowed()})
+    out["ac"] = json!(ac);
+    out["battery"] = json!(battery);
+    out["allowed"] = json!(gate.allowed());
+    out
 }
 fn change<B: Backend>(ctl: &mut Controller<B>, key: &str, arg: &Value) -> Result<Option<String>, Error> {
     if key == "mux" {
@@ -98,74 +45,389 @@ fn change<B: Backend>(ctl: &mut Controller<B>, key: &str, arg: &Value) -> Result
     apply(ctl, key, arg)
 }
 
-struct Session {
-    ctl: Controller<Wmi>,
+#[derive(Clone, Copy)]
+struct Game {
+    previous: &'static str,
+    requested: &'static str,
+}
+
+impl Game {
+    fn mode(self, allowed: bool) -> &'static str {
+        if allowed {
+            self.requested
+        } else {
+            "eco"
+        }
+    }
+}
+
+struct Session<B: Backend> {
+    ctl: Controller<B>,
+    recovery: Recovery,
+    game: Option<Game>,
+    save_settings: fn(&settings::Settings) -> io::Result<()>,
     saved: bool,
     poll_button: bool,
     status: Option<String>,
     changed: bool,
+    ended: Option<&'static str>,
 }
-impl Drop for Session {
+
+impl<B: Backend> Drop for Session<B> {
     fn drop(&mut self) {
-        let _ = self.ctl.set_turbo_events(false);
-        self.ctl.release_modes_on_exit();
+        // Includes EOF, malformed input, a failed reply and heartbeat expiry.
+        if self.ended.is_none() {
+            self.end("released");
+        }
     }
 }
-impl Session {
-    fn watch(&mut self) {
-        let want = self.ctl.caps.turbo_flag && self.ctl.settings.turbo_button;
-        self.poll_button = self.ctl.set_turbo_events(want).is_err() && want;
+
+impl<B: Backend> Session<B> {
+    fn new(ctl: Controller<B>, recovery: Recovery) -> Self {
+        Self {
+            ctl,
+            recovery,
+            game: None,
+            save_settings: settings::save,
+            saved: false,
+            status: None,
+            changed: true,
+            poll_button: false,
+            ended: None,
+        }
     }
-    fn save(&mut self) -> bool {
-        self.saved = true;
-        settings::save(&self.ctl.settings).is_ok()
+
+    fn end(&mut self, reason: &'static str) {
+        if self.ended.is_none() {
+            self.ended = Some(if self.recovery.release(&mut self.ctl) { reason } else { "recovery-pending" });
+        }
     }
-    fn button(&mut self) {
-        if !self.ctl.settings.turbo_button {
+
+    fn arm(&mut self, flags: u32) -> bool {
+        if self.recovery.arm(flags).is_err() {
+            self.end("recovery-storage");
+            return false;
+        }
+        true
+    }
+
+    fn commit_profile(&mut self) {
+        let expects_auto = FanGroup::ALL.into_iter().all(|g| self.ctl.effective_fan_mode(g) == FanMode::Auto);
+        if self.recovery.owns(FANS) && expects_auto && !self.ctl.fans_on_auto() {
+            self.end("recovery-stopped");
+        } else if self.recovery.committed(&self.ctl.settings).is_err() {
+            self.end("recovery-storage");
+        }
+    }
+
+    fn start(&mut self, saved: Option<settings::Settings>, power: (bool, Option<u8>)) {
+        if self.recovery.interrupted() {
+            // The first approved connection after a crash is cleanup only.
+            self.end("recovered");
             return;
         }
-        self.status = Some(match self.ctl.poll_turbo_button() {
-            Ok(TurboButton::Unchanged) => return,
-            Ok(TurboButton::On) => "Turbo on (button)".into(),
-            Ok(TurboButton::Off) => "Turbo off (button)".into(),
-            Ok(TurboButton::RefusedOnBattery) => Error::NeedsAc.to_string(),
+        self.ctl.power.update(false, None);
+        self.ctl.power.update(power.0, power.1);
+        if let Some(mut settings) = saved {
+            if !self.ctl.power.allowed() || !self.turbo_available() {
+                settings.turbo = false;
+            }
+            self.ctl.settings = settings;
+            self.saved = true;
+            self.status = Some("Settings restored".into());
+            self.restore();
+        } else {
+            self.ctl.settings = self.ctl.read_state();
+            self.status = Some("Ready".into());
+        }
+        if self.ended.is_none() {
+            self.watch();
+        }
+    }
+
+    fn restore(&mut self) {
+        // Restore also writes both fan groups for a saved manual profile.
+        if !self.arm(FANS | recovery::profile(&self.ctl.settings)) {
+            return;
+        }
+        // A resume notification cannot bypass an existing sensor outage.
+        if self.ctl.curve_fell_back_to_auto {
+            self.ctl.reset_curve_samples();
+        } else {
+            self.ctl.prime_mode_curve();
+        }
+        let changed = self.ctl.sync_firmware_owned();
+        if self.ctl.restore().is_err() {
+            self.end("recovery-stopped");
+            return;
+        }
+        if self.ctl.settings.eco {
+            match self.ctl.sync_limits() {
+                Ok(Some(note)) => self.status = Some(note),
+                Ok(None) => {}
+                Err(_) => {
+                    self.end("recovery-stopped");
+                    return;
+                }
+            }
+        }
+        self.commit_profile();
+        if self.ended.is_none() && changed && !self.save() {
+            self.status = Some("Could not save changes".into());
+        }
+    }
+
+    fn turbo_available(&self) -> bool {
+        self.ctl.caps.turbo_flag && self.ctl.caps.gpu_oc
+    }
+
+    fn watch(&mut self) {
+        let want = self.turbo_available() && self.ctl.settings.turbo_button;
+        self.poll_button = false;
+        if want {
+            if !self.arm(EVENTS) {
+                return;
+            }
+            if self.ctl.set_turbo_events(true).is_ok() {
+                return;
+            }
+            self.poll_button = true;
+        } else if self.recovery.owns(EVENTS) && self.ctl.set_turbo_events(false).is_err() {
+            self.end("recovery-stopped");
+            return;
+        }
+        if self.recovery.disarm(EVENTS).is_err() {
+            self.end("recovery-storage");
+        }
+    }
+
+    fn save(&mut self) -> bool {
+        self.saved = true;
+        let mut settings = self.ctl.settings.clone();
+        if let Some(game) = self.game {
+            // Saving e.g. lighting during a game must preserve the permanent mode.
+            settings.eco = game.previous == "eco";
+            settings.balanced = game.previous == "balanced";
+        }
+        (self.save_settings)(&settings).is_ok()
+    }
+
+    fn button(&mut self) {
+        if self.ended.is_some() || !self.turbo_available() || !self.ctl.settings.turbo_button {
+            return;
+        }
+        let on = match self.ctl.turbo_change() {
+            Ok(Some(on)) => on,
+            Ok(None) => return,
             Err(e) => {
                 self.status = Some(e.to_string());
                 return;
             }
+        };
+        if !self.arm(FANS | TURBO) {
+            return;
+        }
+        self.status = Some(match self.ctl.complete_turbo_button(on) {
+            Ok(TurboButton::Unchanged) => return,
+            Ok(TurboButton::On) => "Turbo on (button)".into(),
+            Ok(TurboButton::Off) => "Turbo off (button)".into(),
+            Ok(TurboButton::RefusedOnBattery) => Error::NeedsAc.to_string(),
+            Err(_) => {
+                self.end("recovery-stopped");
+                return;
+            }
         });
-        if !self.save() {
+        if self.ctl.settings.turbo {
+            self.game = None;
+        }
+        self.commit_profile();
+        if self.ended.is_none() && !self.save() {
             self.status = Some("Could not save changes".into());
         }
     }
-    fn power(&mut self, resumed: bool) {
-        let (ac, pct) = power_status();
-        match self.ctl.on_power(ac, pct) {
-            Ok(Some(note)) => self.status = Some(note.into()),
-            Err(e) => self.status = Some(e.to_string()),
-            Ok(None) => {}
+
+    fn power(&mut self, resumed: bool, (ac, pct): (bool, Option<u8>)) {
+        if self.ended.is_some() {
+            return;
         }
         if resumed {
-            if self.saved {
-                if self.ctl.sync_firmware_owned() {
-                    self.save();
-                }
-                if let Err(e) = self.ctl.restore() {
-                    self.status = Some(e.to_string());
-                }
-                if self.ctl.settings.eco {
-                    if let Err(e) = self.ctl.sync_limits() {
-                        self.status = Some(e.to_string());
-                    }
-                }
+            let detected = Capabilities::detect(&self.ctl.hw);
+            if detected.fan_slots != self.ctl.caps.fan_slots {
+                // A stale slot mask must never be used, even for cleanup.
+                self.ended = Some("recovery-layout");
+                return;
             }
-            self.watch();
+            if !compatible(&detected) || detected != self.ctl.caps {
+                self.end("recovery-stopped");
+                return;
+            }
+        }
+        let turbo = self.ctl.settings.turbo;
+        match self.ctl.on_power(ac, pct) {
+            Ok(Some(note)) => self.status = Some(note.into()),
+            Err(_) => {
+                self.end("recovery-stopped");
+                return;
+            }
+            Ok(None) => {}
+        }
+        if turbo && !self.ctl.settings.turbo {
+            self.commit_profile();
+            if self.ended.is_none() && self.saved && !self.save() {
+                self.status = Some("Could not save changes".into());
+            }
+        }
+        if let Some(game) = self.game {
+            let mode = game.mode(self.ctl.power.allowed());
+            if (mode == "eco") != self.ctl.settings.eco {
+                self.switch_game(mode);
+                self.changed = true;
+            }
+        }
+        if resumed && self.ended.is_none() {
+            if self.saved {
+                self.restore();
+            }
+            if self.ended.is_none() {
+                self.watch();
+            }
         }
     }
+
+    fn tick(&mut self) {
+        if self.ended.is_some() {
+            return;
+        }
+        match self.ctl.curve_tick() {
+            Ok(Some(_)) => {
+                self.changed = true;
+                if self.ctl.curve_fell_back_to_auto && !self.ctl.fans_on_auto() {
+                    self.end("recovery-stopped");
+                }
+            }
+            Err(_) => self.end("recovery-stopped"),
+            Ok(None) => {}
+        }
+    }
+
+    fn switch_game(&mut self, mode: &str) {
+        let flags = if mode == "eco" { FANS | ECO } else { FANS };
+        if !self.arm(flags) {
+            return;
+        }
+        match change(&mut self.ctl, "mode", &json!(mode)) {
+            Ok(note) => {
+                if note.is_some() {
+                    self.status = note;
+                }
+                self.commit_profile();
+            }
+            Err(_) => self.end("recovery-stopped"),
+        }
+    }
+
+    fn game_profile(&mut self, arg: &Value, out: &mut Value) {
+        if arg.is_null() {
+            if let Some(game) = self.game.take() {
+                self.switch_game(game.previous);
+            }
+        } else {
+            let requested = match arg.as_str() {
+                Some("eco") => "eco",
+                Some("balanced") => "balanced",
+                _ => {
+                    out["error"] = json!("Invalid game profile");
+                    return;
+                }
+            };
+            let s = &self.ctl.settings;
+            if s.turbo || !compatible(&self.ctl.caps) {
+                out["error"] = json!("Game profile unavailable");
+                return;
+            }
+            let previous = if s.eco {
+                "eco"
+            } else if s.balanced {
+                "balanced"
+            } else {
+                "manual"
+            };
+            let game = Game { previous: self.game.map_or(previous, |g| g.previous), requested };
+            self.game = Some(game);
+            self.switch_game(game.mode(self.ctl.power.allowed()));
+        }
+        out["ok"] = json!("game");
+    }
+
+    fn edit(&mut self, key: &str, arg: &Value, out: &mut Value) {
+        let flags = match key {
+            "mode" if arg == "eco" => FANS | ECO,
+            "mode" if arg == "turbo" => FANS | TURBO,
+            "oc" if arg == 2 => FANS | TURBO,
+            "mode" | "fan" | "pct" => FANS,
+            "oc" if self.recovery.owns(FANS) => FANS,
+            _ => 0,
+        };
+        if (flags & TURBO != 0 || key == "watch" && arg == true) && !self.turbo_available() {
+            out["error"] = json!(Error::NotPresent("Turbo").to_string());
+            return;
+        }
+        let prior = self.recovery.pending();
+        if !self.arm(flags) {
+            return;
+        }
+        let was_turbo = self.ctl.settings.turbo;
+        match change(&mut self.ctl, key, arg) {
+            Ok(note) => {
+                if matches!(key, "mode" | "oc" | "fan" | "pct") {
+                    self.game = None;
+                }
+                if flags != 0 {
+                    self.commit_profile();
+                }
+                if key == "watch" {
+                    self.watch();
+                }
+                if self.ended.is_some() {
+                    return;
+                }
+                if key == "mux" || self.save() {
+                    out["ok"] = json!(key);
+                    out["note"] = json!(note);
+                    if key == "mux" {
+                        out["mux"] = arg.clone();
+                    }
+                } else {
+                    out["error"] = json!("save");
+                }
+            }
+            Err(e) => {
+                if was_turbo && !self.ctl.settings.turbo {
+                    self.commit_profile();
+                } else if flags != 0 {
+                    if matches!(e, Error::Hw(..) | Error::Wmi(_) | Error::Os(_)) {
+                        self.end("recovery-stopped");
+                    } else if self.recovery.disarm(flags & !prior).is_err() {
+                        self.end("recovery-storage");
+                    }
+                }
+                out["error"] = json!(e.to_string());
+            }
+        }
+    }
+
     fn reply(&mut self, key: &str, arg: &Value) -> Value {
+        if let Some(reason) = self.ended {
+            return json!({"ended":reason});
+        }
         let mut out = json!({});
         match key {
-            "start" => out["caps"] = capabilities(&self.ctl),
+            "start" => {
+                let mut caps = capabilities(&self.ctl);
+                caps["turbo"] = json!(self.turbo_available());
+                caps["watch"] = json!(self.turbo_available());
+                out["caps"] = caps;
+            }
             "heartbeat" | "sample" => {
                 if key == "sample" {
                     out = sample(&self.ctl);
@@ -174,28 +436,23 @@ impl Session {
                     return if key == "sample" { out } else { Value::Null };
                 }
             }
-            "power" => self.power(arg == true),
-            _ => match change(&mut self.ctl, key, arg) {
-                Ok(note) => {
-                    if key == "watch" {
-                        self.watch();
-                    }
-                    if key == "mux" || self.save() {
-                        out["ok"] = json!(key);
-                        out["note"] = json!(note);
-                        if key == "mux" {
-                            out["mux"] = arg.clone();
-                        }
-                    } else {
-                        out["error"] = json!("save");
-                    }
-                }
-                Err(e) => out["error"] = json!(e.to_string()),
-            },
+            "power" => self.power(arg == true, power_status()),
+            "game" => self.game_profile(arg, &mut out),
+            "smart" if arg.is_boolean() && compatible(&self.ctl.caps) => {
+                self.ctl.smart_cooling = arg == true;
+                out["ok"] = json!("smart");
+            }
+            "release" if arg.is_null() => self.end("released"),
+            _ => self.edit(key, arg, &mut out),
+        }
+        if let Some(reason) = self.ended {
+            return json!({"ended":reason});
         }
         self.changed = false;
         out["status"] = json!(self.status.take());
         out["state"] = state(&self.ctl);
+        out["state"]["game"] = json!(self.game.map(|g| g.requested));
+        out["state"]["smart"] = json!(self.ctl.smart_cooling);
         out["ini"] = json!(settings::serialize(&self.ctl.settings));
         out
     }
@@ -231,17 +488,91 @@ fn listen(tx: &mpsc::SyncSender<Input>) {
         std::thread::sleep(Duration::from_secs(5));
     }
 }
-fn open() -> Result<Session, String> {
-    let wmi = Wmi::connect().map_err(|e| e.to_string())?;
+fn verify() -> Result<(Wmi, Capabilities), String> {
+    let wmi = Wmi::connect().map_err(|_| "sensor-denied")?;
     let caps = Capabilities::detect(&wmi);
     if !compatible(&caps) {
         return Err("layout".into());
     }
-    let (ctl, saved, status) = start_controller(wmi, caps);
-    let mut session = Session { ctl, saved, status: Some(status), changed: true, poll_button: false };
-    session.watch();
+    Ok((wmi, caps))
+}
+fn open(wmi: Wmi, caps: Capabilities) -> Result<Session<Wmi>, String> {
+    let mut recovery = Recovery::load().map_err(|_| "recovery-storage")?;
+    if !recovery.interrupted() && crate::eco_limits::legacy_plan_pending() {
+        recovery.arm(ECO).map_err(|_| "recovery-storage")?;
+    }
+    let mut ctl = Controller::new(wmi, caps, settings::Settings::default());
+    ctl.read_power = Some(power_status);
+    ctl.limiter = Box::new(WindowsEcoLimiter);
+    let mut session = Session::new(ctl, recovery);
+    let saved = if session.recovery.interrupted() { None } else { settings::load().map_err(|_| "profile-storage")? };
+    session.start(saved, power_status());
     Ok(session)
 }
+// This role never constructs Session, loads preferences or subscribes to events.
+// It has its own handshake and accepts only two argument-free requests.
+fn read_only_reply<B: Backend>(ctl: &Controller<B>, command: &Value) -> Option<Value> {
+    if command == &json!(["sample", null]) {
+        Some(readings(ctl))
+    } else if command == &json!(["heartbeat", null]) {
+        Some(Value::Null)
+    } else {
+        None
+    }
+}
+
+// An accepted connection alone cannot restore settings. After a potentially
+// slow probe the writable role needs a fresh acknowledgement from the UI.
+fn negotiate<T>(
+    rx: &mpsc::Receiver<Input>,
+    out: &mpsc::SyncSender<Value>,
+    read_only: bool,
+    inspect: impl FnOnce() -> Result<T, String>,
+) -> Option<T> {
+    let request = || match rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(Input::Request(message)) => Some(message),
+        _ => None,
+    };
+    let role = if read_only { "observe" } else { "prepare" };
+    if request()? != json!([role, 1]) {
+        return None;
+    }
+    let pair = match inspect() {
+        Ok(value) => value,
+        Err(reason) => {
+            let _ = out.send(json!({"denied":reason}));
+            let _ = rx.recv_timeout(Duration::from_secs(2));
+            return None;
+        }
+    };
+    if !read_only {
+        out.send(json!({"verified":true})).ok()?;
+        if request()? != json!(["start", 1]) {
+            return None;
+        }
+    }
+    Some(pair)
+}
+
+pub(super) fn observe(file: File) -> io::Result<()> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let (out, answers) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = transport(&file, &tx, &answers);
+    });
+    let Some((hw, caps)) = negotiate(&rx, &out, true, verify) else { return Ok(()) };
+    let ctl = Controller::new(hw, caps, settings::Settings::default());
+    let mut packet = readings(&ctl);
+    packet["probe"] = json!("observing");
+    packet["features"] = capabilities(&ctl);
+    out.send(packet).map_err(io::Error::other)?;
+    while let Ok(Input::Request(command)) = rx.recv_timeout(Duration::from_secs(15)) {
+        let Some(reply) = read_only_reply(&ctl, &command) else { break };
+        out.send(reply).map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
 pub(super) fn serve(file: File) -> io::Result<()> {
     let (tx, rx) = mpsc::sync_channel(8);
     let (out, answers) = mpsc::sync_channel(1);
@@ -250,11 +581,8 @@ pub(super) fn serve(file: File) -> io::Result<()> {
         let _ = transport(&file, &io_tx, &answers);
         let _ = io_tx.send(Input::Disconnected);
     });
-    let Ok(Input::Request(hello)) = rx.recv_timeout(Duration::from_secs(10)) else { return Ok(()) };
-    if hello != json!(["start", 1]) {
-        return Ok(());
-    }
-    let mut s = match open() {
+    let Some((hw, caps)) = negotiate(&rx, &out, false, verify) else { return Ok(()) };
+    let mut s = match open(hw, caps) {
         Ok(s) => s,
         Err(reason) => {
             let _ = out.send(json!({"denied":reason}));
@@ -263,10 +591,21 @@ pub(super) fn serve(file: File) -> io::Result<()> {
         }
     };
     out.send(s.reply("start", &Value::Null)).map_err(io::Error::other)?;
-    std::thread::spawn(move || listen(&tx));
+    if s.ended.is_none() {
+        std::thread::spawn(move || listen(&tx));
+    }
+    run_loop(&mut s, &rx, &out, Duration::from_secs(1))
+}
+
+fn run_loop<B: Backend>(
+    s: &mut Session<B>,
+    rx: &mpsc::Receiver<Input>,
+    out: &mpsc::SyncSender<Value>,
+    interval: Duration,
+) -> io::Result<()> {
     let mut missed = 0;
     let start = Instant::now();
-    let mut next = start + Duration::from_secs(1);
+    let mut next = start + interval;
     let mut curve = start + Duration::from_secs(2);
     loop {
         let now = Instant::now();
@@ -276,19 +615,18 @@ pub(super) fn serve(file: File) -> io::Result<()> {
             if missed >= 15 {
                 break;
             }
-            s.power(false);
+            // The UI's resume message can arrive after this thread wakes.
+            // Revalidate first if the timer itself observed a long scheduling gap.
+            let gap = now.saturating_duration_since(next) >= Duration::from_secs(5);
+            s.power(gap, power_status());
             if s.poll_button {
                 s.button();
             }
-            next = now + Duration::from_secs(1);
+            next = Instant::now() + interval;
         }
         if now >= curve {
-            match s.ctl.curve_tick() {
-                Ok(Some(_)) => s.changed = true,
-                Err(e) => s.status = Some(e.to_string()),
-                Ok(None) => {}
-            }
-            curve = now + Duration::from_secs(2);
+            s.tick();
+            curve = Instant::now() + Duration::from_secs(2);
         }
         match rx.recv_timeout(next.min(curve).saturating_duration_since(Instant::now())) {
             Ok(Input::Request(command)) => {
@@ -310,7 +648,67 @@ pub(super) fn serve(file: File) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controller::mock::Mock;
+    use crate::{controller::mock::Mock, protocol::Sensor};
+    #[test]
+    fn control_requires_a_connected_client_after_verification() {
+        for next in [None, Some(json!(["observe", 1])), Some(json!(["mode", "turbo"])), Some(json!(["start", 1]))] {
+            let (tx, rx) = mpsc::sync_channel(2);
+            let (out, replies) = mpsc::sync_channel(1);
+            tx.send(Input::Request(json!(["prepare", 1]))).unwrap();
+            let expected = next == Some(json!(["start", 1]));
+            if let Some(value) = next {
+                tx.send(Input::Request(value)).unwrap();
+            }
+            drop(tx);
+            assert_eq!(negotiate(&rx, &out, false, || Ok(42)).is_some(), expected);
+            assert_eq!(replies.try_recv().unwrap(), json!({"verified":true}));
+        }
+    }
+    #[test]
+    fn wrong_role_or_version_never_opens_wmi() {
+        for (role, read_only) in [
+            (json!(["observe", 1]), false),
+            (json!(["start", 1]), false),
+            (json!(["prepare", 2]), false),
+            (json!(["prepare", 1]), true),
+        ] {
+            let (tx, rx) = mpsc::sync_channel(1);
+            let (out, _) = mpsc::sync_channel(1);
+            tx.send(Input::Request(role)).unwrap();
+            assert!(negotiate::<()>(&rx, &out, read_only, || panic!("unexpected probe")).is_none());
+        }
+    }
+    #[test]
+    fn failed_probe_cannot_activate_a_profile() {
+        let (tx, rx) = mpsc::sync_channel(2);
+        let (out, replies) = mpsc::sync_channel(1);
+        tx.send(Input::Request(json!(["prepare", 1]))).unwrap();
+        tx.send(Input::Request(json!(["start", 1]))).unwrap();
+        assert!(negotiate::<()>(&rx, &out, false, || Err("layout".into())).is_none());
+        assert_eq!(replies.try_recv().unwrap(), json!({"denied":"layout"}));
+    }
+    #[test]
+    fn sensor_role_rejects_all_changes() {
+        let hw = Mock::pt515();
+        let caps = Capabilities::detect(&hw);
+        let ctl = Controller::new(hw, caps, settings::Settings::default());
+        for request in [
+            json!(["mode", "auto"]),
+            json!(["mode", "turbo"]),
+            json!(["sample", true]),
+            json!(["power", true]),
+            json!(["start", 1]),
+            json!(["release", null]),
+            json!(["game", "balanced"]),
+            json!(["smart", true]),
+            json!(["fan", [0, "max"]]),
+        ] {
+            assert!(read_only_reply(&ctl, &request).is_none());
+        }
+        assert!(read_only_reply(&ctl, &json!(["sample", null])).unwrap()["samples"].is_array());
+        assert_eq!(read_only_reply(&ctl, &json!(["heartbeat", null])), Some(Value::Null));
+        assert_eq!(ctl.hw.sets().len(), 0);
+    }
     #[test]
     fn verify_layout_before_restore() {
         let hw = Mock::pt515();
@@ -336,3 +734,7 @@ mod tests {
         assert_eq!(ctl.hw.sets().len(), 0);
     }
 }
+
+#[cfg(test)]
+#[path = "recovery_tests.rs"]
+mod recovery_tests;

@@ -12,11 +12,14 @@
 //! - `system`: small Windows helpers (System32 programs, power status).
 
 pub mod broker;
+pub mod conflicts;
 pub mod controller;
 pub mod device;
 pub mod eco_limits;
 pub mod fan_curve;
+#[cfg(feature = "desktop")]
 pub mod gui;
+pub mod inspection;
 pub mod protocol;
 pub mod settings;
 pub mod status_report;

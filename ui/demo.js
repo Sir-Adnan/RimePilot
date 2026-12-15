@@ -64,15 +64,35 @@ function startDemo() {
       running: 1,
     },
   });
+  usageTrail.length = 0;
+  for (let i = 30; i > 0; i--)
+    usageTrail.push([
+      Date.now() - i * 2000,
+      40 + 11 * Math.sin(i * 0.42) + 6 * Math.cos(i * 2),
+      66 + 3 * Math.cos(i * 0.5),
+    ]);
+  historyData.length = 0;
+  for (let n = 149; n > 0; n--)
+    historyData.push([
+      Date.now() - n * 2000,
+      Math.round(70 + 5 * Math.cos(n * 0.21) + Math.sin(n) * 3 + 6 * Math.cos(n * 0.07)),
+      Math.round(62 + 6 * Math.cos(n * 0.14) + Math.sin(n * 0.52) * 2),
+    ]);
   sample();
   setInterval(() => {
-    if (!document.hidden && !device.readonly) sample();
+    if (!document.hidden && !device.readonly && visible) sample();
   }, 2000);
 }
 function sample() {
   const time = Date.now() / 6500;
   const duty = state.target;
   receive({
+    resources: {
+      cpu: Math.round(38 + 12 * Math.sin(time)),
+      memory: { used: 11264, total: 16384, percent: 69 },
+      battery: 76,
+      ac: true,
+    },
     samples: [
       Math.round(74 + 3 * Math.sin(time)),
       Math.round(68 + 4 * Math.cos(time)),
@@ -86,6 +106,10 @@ function sample() {
   });
 }
 function simulate(key, value) {
+  if (key === "retrySensors") {
+    receive({ probe: "checking", features: {}, samples: [], duty: [] });
+    return;
+  }
   if (key === "mini") {
     receive({ mini: value });
     return;

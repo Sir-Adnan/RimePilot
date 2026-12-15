@@ -1,5 +1,5 @@
 //! What the user chose, and the settings file that keeps it:
-//! `%APPDATA%\RustyPredator\settings.ini`, plain `key=value` lines.
+//! `%APPDATA%\RustyPredator\profiles\<model>\settings.ini`, plain `key=value` lines.
 //!
 //! Parsing is lenient: unknown keys and bad values fall back to defaults, and keys written by
 //! older versions are still understood (Balanced and Eco used to be "silent" and "quiet", fan
@@ -96,7 +96,7 @@ impl Default for Settings {
     }
 }
 
-/// `%APPDATA%\RustyPredator\settings.ini`; `None` if APPDATA is not set.
+/// Legacy settings location. Its parent still holds shared appearance preferences.
 #[must_use]
 pub fn path() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")?;
@@ -119,28 +119,89 @@ fn move_folder_once(old: &Path, new: &Path) {
     }
 }
 
-/// The saved settings, or `None` when there is no settings file (first start).
+/// A model directory exists only for exact, catalogued identities.
 #[must_use]
-pub fn load() -> Option<Settings> {
-    let text = fs::read_to_string(path()?).ok()?;
-    Some(parse(&text))
+pub fn profile_dir(device: &crate::device::Device) -> Option<PathBuf> {
+    Some(path()?.parent()?.join("profiles").join(device.profile_id()?))
 }
 
-/// Write via a temporary file so a crash never leaves a half-written config. Written with the
-/// user's rights only (`system::as_plain_user`): the user controls this folder.
+fn hardware_file() -> io::Result<PathBuf> {
+    let device = crate::device::Device::detect();
+    if device.profile_id() != Some(crate::device::TRITON) || device.provider != crate::device::Provider::Triton515 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(profile_dir(&device).ok_or(io::ErrorKind::NotFound)?.join("settings.ini"))
+}
+
+fn read_file(p: &Path) -> io::Result<Option<String>> {
+    use io::Read;
+    let file = match fs::File::open(p) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut text = String::new();
+    file.take(65537).read_to_string(&mut text)?;
+    if text.len() > 65536 || text.trim().is_empty() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(Some(text))
+}
+
+fn store(p: &Path, text: &str) -> io::Result<()> {
+    use io::Write;
+    let dir = p.parent().ok_or(io::ErrorKind::NotFound)?;
+    fs::create_dir_all(dir)?;
+    let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
+    let mut f = fs::File::create_new(&tmp)?;
+    let result = (|| {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, p)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+// The hardware mutex serializes imports and writes. Keep the legacy file intact.
+// A deleted profile must not resurrect old hardware settings.
+fn load_profile(p: &Path, legacy: &Path) -> io::Result<Option<Settings>> {
+    if let Some(text) = read_file(p)? {
+        return Ok(Some(parse(&text)));
+    }
+    let marker = p.with_extension("imported");
+    if marker.try_exists()? {
+        return Ok(None);
+    }
+    let Some(text) = read_file(legacy)? else { return Ok(None) };
+    store(p, &text)?;
+    store(&marker, "1")?;
+    Ok(Some(parse(&text)))
+}
+
+pub(crate) fn load() -> io::Result<Option<Settings>> {
+    crate::system::as_plain_user(|| {
+        let p = hardware_file()?;
+        let legacy = path().ok_or(io::ErrorKind::NotFound)?;
+        let older = legacy.parent().and_then(Path::parent).map(|base| base.join("PredatorLite").join("settings.ini"));
+        if !legacy.try_exists()? {
+            if let Some(old) = older {
+                return load_profile(&p, &old);
+            }
+        }
+        load_profile(&p, &legacy)
+    })
+}
+
+/// Atomically replace only this machine's configuration under restricted rights.
 ///
 /// # Errors
-/// When `%APPDATA%` is not set, or the folder or file can't be written.
+/// Returns an error if the device has no writable profile or storage is unavailable.
 pub fn save(s: &Settings) -> io::Result<()> {
-    let p = path().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "APPDATA not set"))?;
-    crate::system::as_plain_user(|| {
-        if let Some(dir) = p.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let tmp = p.with_extension("tmp");
-        fs::write(&tmp, serialize(s))?;
-        fs::rename(&tmp, &p)
-    })
+    crate::system::as_plain_user(|| store(&hardware_file()?, &serialize(s)))
 }
 
 /// Eco GPU clock caps accepted from the file (MHz), besides 0 = no cap.
@@ -656,6 +717,26 @@ mod tests {
         assert_eq!(parse(&lines.join("\r")), Settings::default());
     }
 
+    #[test]
+    fn model_import_keeps_original_and_never_replays_deleted_preferences() {
+        let root = std::env::temp_dir().join(format!("rp-import-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let old = root.join("settings.ini");
+        let p = root.join("profiles/acer-pt515-51/settings.ini");
+        assert!(load_profile(&p, &old).unwrap().is_none());
+        fs::write(&old, "balanced=1").unwrap();
+        assert!(load_profile(&p, &old).unwrap().unwrap().balanced);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "balanced=1");
+        store(&p, "eco=1").unwrap();
+        assert!(load_profile(&p, &old).unwrap().unwrap().eco);
+        store(&p, "").unwrap();
+        assert!(load_profile(&p, &old).is_err());
+        store(&p, &"x".repeat(65537)).unwrap();
+        assert!(load_profile(&p, &old).is_err());
+        fs::remove_file(&p).unwrap();
+        assert!(load_profile(&p, &old).unwrap().is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn old_folder_moves_once_and_never_overwrites() {
         let dir = std::env::temp_dir().join(format!("RustyPredatorTest{}", std::process::id()));

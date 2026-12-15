@@ -1143,7 +1143,7 @@ body {
   color: var(--aqua);
 }
 #app[data-still="false"] .signal {
-  animation: signal-float 6s ease-in-out infinite alternate;
+  animation: signal-float 1.4s ease-in-out 2 alternate;
 }
 @keyframes signal-float {
   to {
@@ -1157,5 +1157,572 @@ body {
   }
   #app .device-art {
     display: none;
+  }
+}
+
+#app .desktop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+#app .desktop-actions #quit {
+  margin-inline-start: auto;
+}
+#app .desktop-actions #quit:hover {
+  color: light-dark(#bc391b, #ffad90);
+}
+#app .desktop p {
+  margin-bottom: 0;
+}
+#app .tools button:focus-visible {
+  color: var(--accent);
+}
+#app .rp-top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+#app {
+  overflow: clip;
+}
+#app .field {
+  mask-image: linear-gradient(to right, transparent 19%, black 36%);
+}
+#app input,
+#app button,
+#app select {
+  scroll-margin-top: 126px;
+}
+@container (max-width:1030px) and (min-width:966px) {
+  #app nav {
+    gap: 13px;
+  }
+  #app nav button {
+    font-size: 13px;
+  }
+}
+@container (max-width:480px) {
+  #app .tools {
+    gap: 5px;
+  }
+  #app .desktop-actions #quit {
+    margin-inline-start: 0;
+  }
+  #app .brand {
+    font-size: 16px;
+  }
+  #app .field {
+    mask-image: linear-gradient(to right, transparent, black 39%);
+  }
+}
+@media (max-height: 560px) {
+  #app .rp-top {
+    position: static;
+  }
+}
+
+#app #history svg:last-child {
+  transition: transform 180ms;
+}
+#app #history[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+#app #stats {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 18px;
+}
+#app #stats > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 12px;
+  background: var(--base);
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--sub);
+}
+#app #stats b {
+  color: var(--ink);
+}
+@container (max-width:880px) {
+  #app #stats {
+    grid-template-columns: 1fr;
+  }
+}
+@container (max-width:440px) {
+  #app #stats > div {
+    font-size: 12px;
+    gap: 4px;
+    padding: 9px;
+  }
+  #app #stats b {
+    display: block;
+  }
+}
+#app .monitoring {
+  margin-bottom: 20px;
+}
+#app .monitoring > .rp-row {
+  margin: 24px 0 14px;
+}
+#app .monitoring .rp-heading svg {
+  color: var(--accent);
+}
+#app .usage {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(12px, 1.8cqw, 20px);
+}
+#app .usage .block {
+  padding: clamp(15px, 2cqw, 22px);
+}
+#app .usage .block:first-child {
+  --trace: var(--accent);
+}
+#app .usage .block:nth-child(2) {
+  --trace: light-dark(#7556c4, #b9a0ff);
+}
+#app .usage .block:last-child {
+  --trace: light-dark(#19755a, #6fdbac);
+}
+#app .usage .chip svg {
+  color: var(--trace);
+}
+#app .probe-note {
+  margin-top: 12px;
+  gap: 6px 16px;
+}
+#app .sensor-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr 1fr 2fr;
+  gap: 12px;
+  padding: 9px 0;
+}
+#app .sensor-row + .sensor-row {
+  border-top: 1px solid var(--line);
+}
+#app .sensor-row .fine {
+  text-align: end;
+  font-size: 14px;
+}
+#app .sensor-row b {
+  color: var(--ink);
+}
+#app .extra-features {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 32px;
+}
+#app .extra-features .setting {
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+#app .extra-features .setting:nth-child(-n + 2) {
+  border: 0;
+}
+@container (max-width:630px) {
+  #app .usage,
+  #app .extra-features {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #app .sensor-row {
+    grid-template-columns: 1fr auto;
+  }
+  #app .sensor-row .fine {
+    grid-column: 1/-1;
+    text-align: start;
+  }
+}
+
+#app.custom-frame .rp-top {
+  app-region: drag;
+  -webkit-app-region: drag;
+  user-select: none;
+  padding: 0 0 0 18px;
+  min-height: 52px;
+  direction: ltr;
+  position: sticky;
+}
+#app.custom-frame :is(.caption, .rp-top button) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+#app:lang(fa) .rp-top nav {
+  direction: rtl;
+}
+#app .caption {
+  display: flex;
+  align-self: stretch;
+}
+#app .caption button {
+  width: clamp(34px, 4cqw, 46px);
+  border-radius: 0;
+}
+#app .caption svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+#app .caption button:hover {
+  background: var(--line);
+}
+#app .caption #close:hover {
+  color: white;
+  background: #c42b38;
+}
+#app .caption button:focus-visible {
+  outline-offset: -3px;
+}
+#app.custom-frame .tools {
+  margin-left: auto;
+  gap: 6px;
+}
+#app.custom-frame .brand {
+  margin-right: auto;
+}
+#app.custom-frame nav {
+  gap: clamp(10px, 1.5cqw, 22px);
+}
+#app.custom-frame nav button {
+  height: 55px;
+  font-size: 13px;
+}
+#app.custom-frame nav button:hover svg {
+  translate: 0 -2px;
+}
+#app.custom-frame nav button svg {
+  transition: translate 0.22s;
+}
+@container (max-width:1075px) {
+  #app.custom-frame .rp-top {
+    flex-wrap: wrap;
+    gap: 0 9px;
+    padding-left: 12px;
+  }
+  #app.custom-frame .brand {
+    height: 49px;
+  }
+  #app.custom-frame nav {
+    order: 5;
+    justify-content: space-around;
+    width: 100%;
+    padding-inline-end: 12px;
+  }
+  #app.custom-frame nav button {
+    height: 43px;
+  }
+}
+@container (max-width:740px) {
+  #app.custom-frame nav button {
+    font-size: 12px;
+    height: 54px;
+  }
+  #app.custom-frame nav {
+    gap: 3px;
+  }
+}
+@container (max-width:490px) {
+  #app.custom-frame .rp-top {
+    padding-left: 9px;
+    gap: 0 5px;
+  }
+  #app.custom-frame .tools button {
+    min-width: 28px;
+    height: 30px;
+  }
+  #app.custom-frame .tools #lang {
+    padding: 0 5px;
+  }
+  #app.custom-frame .caption button {
+    width: 31px;
+  }
+  #app.custom-frame .brand {
+    font-size: 14px;
+    gap: 4px;
+  }
+  #app.custom-frame #logo svg {
+    width: 20px;
+  }
+  #app.custom-frame nav {
+    margin: 0 0 5px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #app.custom-frame nav:has(button:nth-child(2):last-of-type) {
+    grid-template-columns: 1fr 1fr;
+  }
+  #app.custom-frame nav button {
+    height: 34px;
+  }
+}
+#app.custom-frame.mini .rp-top {
+  padding: 0 0 0 9px;
+}
+html:has(.custom-frame) {
+  scrollbar-color: color-mix(in srgb, #889ab6 50%, transparent) transparent;
+  scrollbar-width: thin;
+}
+
+#app .usage .block {
+  background:
+    linear-gradient(140deg, color-mix(in srgb, var(--trace) 6%, transparent), transparent 55%), var(--tile);
+  padding: 18px 20px 13px;
+}
+#app .usage .metric-icon {
+  transition: transform 0.25s var(--ease);
+}
+#app .usage .block:hover .metric-icon {
+  transform: scale(1.09);
+}
+#app .usage .block:hover {
+  border-color: color-mix(in srgb, var(--trace) 44%, var(--line));
+}
+#app .metric-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--trace) 12%, transparent);
+}
+#app .usage .chip {
+  letter-spacing: 0;
+}
+#app .metric {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-block: 6px;
+}
+#app .metric strong {
+  font-weight: 550;
+  letter-spacing: -0.045em;
+  font-size: clamp(27px, 3.4cqw, 36px);
+}
+#app .metric small {
+  font-size: 0.58em;
+  color: var(--sub);
+  margin-inline-start: 3px;
+}
+#app .graph {
+  position: relative;
+  cursor: crosshair;
+  touch-action: pan-y;
+  border-radius: 6px;
+  scroll-margin-top: 145px;
+}
+#app .graph canvas {
+  width: 100%;
+  height: 65px;
+  display: block;
+  color: var(--sub);
+}
+#app .guide {
+  position: absolute;
+  inset-block: 0 4px;
+  border-left: 1px dashed var(--trace, var(--accent));
+  pointer-events: none;
+}
+#app .guide i {
+  position: absolute;
+  left: -1px;
+  translate: -50% -50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--tile);
+}
+#app .readout {
+  position: absolute;
+  bottom: 93%;
+  border-radius: 9px;
+  padding: 6px 9px;
+  background: var(--ink);
+  color: var(--base);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+  box-shadow: 0 3px 14px #0002;
+}
+#app .readout svg {
+  width: 13px;
+  height: 13px;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+#app .graph[data-pinned="true"] .guide {
+  border-left-style: solid;
+}
+#app .graph[data-pinned="true"] .readout {
+  outline: 2px solid var(--trace, var(--accent));
+}
+#app #chart .graph {
+  margin-top: 16px;
+}
+#app #chart .guide {
+  bottom: 26px;
+}
+#app #chart .readout {
+  bottom: 78%;
+}
+#app .span-picker {
+  display: flex;
+  background: var(--base);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+#app .span-picker button {
+  height: 28px;
+  padding-inline: 10px;
+  border-radius: 7px;
+  font-weight: 600;
+}
+#app .span-picker button[aria-pressed="true"] {
+  background: var(--tile);
+  color: var(--accent);
+  box-shadow: 0 1px 6px #0002;
+}
+#app .chart-hint {
+  margin-top: 8px;
+  text-align: center;
+}
+#app .usage .block:last-child {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-block-end: 23px;
+}
+#app .usage .block:last-child .metric {
+  display: block;
+}
+#app #battery-dial {
+  position: absolute;
+  inset-inline-end: 6%;
+  top: 50%;
+  translate: 0 -50%;
+  width: 43%;
+  max-width: 147px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  color: var(--trace);
+  background: radial-gradient(closest-side, color-mix(in srgb, currentColor 14%, transparent), transparent);
+}
+#app #battery-dial[data-low="true"] {
+  color: light-dark(#b7441b, #ffa46f);
+}
+#app #battery-dial .power-ring {
+  width: 100%;
+  height: 100%;
+}
+#app #charge-level {
+  transition: stroke-dasharray 0.8s var(--ease);
+  filter: drop-shadow(0 0 1px currentColor);
+}
+#app #charge-symbol {
+  position: absolute;
+  width: 35%;
+  display: grid;
+  align-items: center;
+  transition: scale 0.25s var(--ease);
+}
+#app #charge-symbol svg {
+  width: 100%;
+  height: auto;
+}
+#app #battery-dial:hover #charge-symbol {
+  scale: 1.12;
+}
+#app #charge-info {
+  inset-inline-end: 0;
+  bottom: 65%;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+#app #battery-dial:is(:hover, :focus-visible, [aria-pressed="true"]) #charge-info {
+  opacity: 1;
+}
+#app #power svg {
+  width: 23px;
+  height: 20px;
+}
+#app #points button:is(:hover, :focus):before {
+  width: 15px;
+  height: 15px;
+  box-shadow:
+    0 0 0 4px var(--tile),
+    0 0 0 6px var(--accent),
+    0 0 24px var(--accent);
+}
+#app #points button:before {
+  transition:
+    width 0.17s,
+    height 0.17s,
+    box-shadow 0.17s;
+}
+#app #points button:is(:focus, :hover):after {
+  background: var(--ink);
+  color: var(--base);
+  border-radius: 7px;
+  padding: 4px 8px;
+}
+#app[data-still="false"] .usage .block {
+  animation: appear 0.4s var(--ease) backwards;
+}
+#app[data-still="false"] .usage .block:nth-child(2) {
+  animation-delay: 55ms;
+}
+#app[data-still="false"] .usage .block:nth-child(3) {
+  animation-delay: 110ms;
+}
+#app[data-still="false"] .readout:not([hidden]),
+#app[data-still="false"] #chart:not([hidden]) {
+  animation: appear 0.2s var(--ease);
+}
+@container (max-width:820px) {
+  #app .usage .block {
+    padding: 12px;
+  }
+  #app .metric {
+    display: block;
+  }
+  #app .usage .chip {
+    font-size: 13px;
+    gap: 5px;
+  }
+  #app #battery-dial {
+    inset-inline-end: 3%;
+  }
+}
+@container (max-width:630px) {
+  #app .usage .block {
+    padding: 14px 18px;
+  }
+  #app .usage .block:last-child {
+    min-height: 148px;
+    padding-block-end: 14px;
+  }
+  #app .metric {
+    display: flex;
+  }
+  #app #battery-dial {
+    max-width: 125px;
+    inset-inline-end: 6%;
+  }
+}
+@container (max-width:400px) {
+  #app #chart .readout {
+    font-size: 11px;
+    padding: 5px;
   }
 }

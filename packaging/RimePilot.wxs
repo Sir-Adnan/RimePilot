@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="RimePilot" Manufacturer="Sir-Adnan" Language="1033"
+           Version="$(var.Version)" UpgradeCode="B486C0A2-9A2F-446D-88B5-B4ADEE313F74">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"/>
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer RimePilot is installed. Exit and uninstall it before installing an earlier release."/>
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>
+    <Condition Message="RimePilot requires 64-bit Windows 10 or later.">Installed OR (VersionNT64 AND WindowsBuild &gt;= 9600)</Condition>
+    <Icon Id="Wing.ico" SourceFile="RimePilot.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="Wing.ico"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Sir-Adnan/RimePilot"/>
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="Programs" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="RimePilot">
+            <Component Id="Client" Guid="362C466F-9902-41FC-9535-AE2258E09230">
+              <RegistryValue Root="HKCU" Key="Software\RimePilot\Installer" Name="Client" Type="string" Value="[ProductVersion]" KeyPath="yes"/>
+              <File Id="Exe" Source="payload\RimePilot.exe" Checksum="yes">
+                <Shortcut Id="Dashboard" Directory="ProgramMenuFolder" Name="RimePilot" WorkingDirectory="INSTALLDIR" Icon="Wing.ico"/>
+              </File>
+              <RemoveFolder Id="RemoveApp" Directory="INSTALLDIR" On="uninstall"/>
+            </Component>
+            <Component Id="Resources" Guid="8B30636B-96F2-40D2-AE2F-412C64E8D124">
+              <RegistryValue Root="HKCU" Key="Software\RimePilot\Installer" Name="Resources" Type="string" Value="[ProductVersion]" KeyPath="yes"/>
+              <File Source="payload\LICENSE.txt"/>
+              <File Source="payload\ThirdParty.txt"/>
+              <File Source="payload\ChakraPetch-OFL.txt"/>
+              <File Source="payload\Ario-OFL.txt"/>
+              <File Source="payload\Icons.txt"/>
+              <File Source="payload\PredatorKey.ps1"/>
+              <File Source="payload\StartHere.txt"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder"/>
+    </Directory>
+    <Feature Id="RimePilot" Title="RimePilot" Level="1">
+      <ComponentRef Id="Client"/>
+      <ComponentRef Id="Resources"/>
+    </Feature>
+    <UIRef Id="WixUI_Minimal"/>
+    <WixVariable Id="WixUILicenseRtf" Value="license.rtf"/>
+    <WixVariable Id="WixUIBannerBmp" Value="banner.bmp"/>
+    <WixVariable Id="WixUIDialogBmp" Value="dialog.bmp"/>
+  </Product>
+</Wix>

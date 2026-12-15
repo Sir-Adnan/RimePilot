@@ -80,12 +80,12 @@ function toast(message, error = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (element.hidden = true), error ? 7000 : 2300);
 }
-function confirmAction(title, detail, apply) {
+function confirmAction(title, detail, apply, label = t("Apply", "اعمال")) {
   const el = q("dialog");
   q("dialog h2").textContent = title;
   q(".question").textContent = detail;
   q("dialog .quiet").textContent = t("Cancel", "لغو");
-  q("dialog .confirm").textContent = t("Apply", "اعمال");
+  q("dialog .confirm").textContent = label;
   q("dialog .quiet").onclick = () => el.close();
   q("dialog .confirm").onclick = () => {
     el.close();
@@ -108,6 +108,10 @@ function theme() {
   document.documentElement.lang = prefs.lang;
   document.documentElement.dir = fa() ? "rtl" : "ltr";
   document.body.style.background = base;
+  if (!demo && frameEnabled && visible && root.dataset.frameColor !== tile) {
+    send("frameColor", tile);
+    root.dataset.frameColor = tile;
+  }
   root.dataset.still = String(still());
 }
 function savePrefs() {
@@ -135,7 +139,7 @@ function send(key, value) {
 function changeSetting(el) {
   const key = el.dataset.setting;
   const value = el.type === "checkbox" ? el.checked : el.type === "color" ? el.value : Number(el.value);
-  if (["motion", "dynamic", "accent"].includes(key)) {
+  if (Object.hasOwn(desktopDefaults, key) || ["motion", "dynamic", "accent"].includes(key)) {
     changePrefs(key, value);
     return;
   }

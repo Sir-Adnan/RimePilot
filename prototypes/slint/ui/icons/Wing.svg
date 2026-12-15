@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+ <defs>
+  <linearGradient id="titanium" gradientUnits="userSpaceOnUse" x1="20" y1="12" x2="109" y2="107">
+   <stop stop-color="#ffe3a2"/><stop offset=".29" stop-color="#f8a24a"/><stop offset=".47" stop-color="#e95530"/>
+   <stop offset=".72" stop-color="#c53947"/><stop offset="1" stop-color="#902663"/>
+  </linearGradient>
+  <linearGradient id="bevel" gradientUnits="userSpaceOnUse" x1="86" y1="19" x2="96" y2="76">
+   <stop stop-color="#ffe4ae"/><stop offset=".25" stop-color="#ffb05c"/><stop offset="1" stop-color="#f45b2b"/>
+  </linearGradient>
+  <linearGradient id="fold" x1="0" y1="0" x2=".92" y2="1">
+   <stop stop-color="#ffcf83"/><stop offset="1" stop-color="#f45131"/>
+  </linearGradient>
+ </defs>
+ <!-- Swept upper vane and open R share the same leading edge. -->
+ <path fill="url(#titanium)" d="M1 22H103L126 39 116 66 92 76 115 106H86L50 57H92L97 43H35Q14 43 1 22Z"/>
+ <path fill="url(#bevel)" d="M1 22H103L126 39 97 43H35Q14 43 1 22Z"/>
+ <path fill="#fff3cf" d="M1 22H103L106 24H4Z"/>
+ <path fill="url(#fold)" d="M97 43L126 39 116 66 92 76 83 65 92 57Z"/>
+ <path fill="#992736" d="M50 57H92L83 65 92 76Z"/>
+ <path fill="url(#bevel)" d="M50 57L92 76 115 106 86 90Z"/>
+ <path fill="url(#titanium)" d="M12 49H39L55 70H44Q25 70 12 49Z"/>
+ <path fill="url(#fold)" d="M12 49H39L55 70Z"/>
+ <path fill="url(#titanium)" d="M24 76H60L40 106H15L29 86Z"/>
+ <path fill="#ff954a" d="M24 76H60L29 86Z"/>
+</svg>
